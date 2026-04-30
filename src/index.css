@@ -3,30 +3,42 @@
 @tailwind utilities;
 
 :root {
-  color: #10233f;
+  color: #1f2554;
   background:
-    radial-gradient(circle at top left, rgba(255, 122, 89, 0.18), transparent 24%),
-    radial-gradient(circle at top right, rgba(95, 168, 211, 0.18), transparent 28%),
-    linear-gradient(180deg, #f7fbff 0%, #eef5fb 100%);
-  font-family: "Segoe UI", "Helvetica Neue", sans-serif;
+    radial-gradient(circle at top left, rgba(61, 208, 196, 0.18), transparent 18%),
+    radial-gradient(circle at top right, rgba(72, 131, 255, 0.12), transparent 22%),
+    linear-gradient(180deg, #f5f7fd 0%, #edf2fb 100%);
+  font-family: "Plus Jakarta Sans", "Segoe UI", "Helvetica Neue", sans-serif;
 }
 
 body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
+  background: transparent;
+}
+
+#root {
+  min-height: 100vh;
 }
 
 input:not([type="checkbox"]):not([type="radio"]),
 select,
 textarea {
-  @apply w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 shadow-sm outline-none transition;
+  @apply w-full rounded-2xl border bg-white px-4 py-3.5 text-sm text-slate-800 shadow-sm outline-none transition;
+  border-color: #dbe3f1;
+  box-shadow: 0 10px 25px rgba(24, 36, 84, 0.05);
 }
 
 input:not([type="checkbox"]):not([type="radio"]):focus,
 select:focus,
 textarea:focus {
-  @apply border-sky-400 ring-4 ring-sky-100;
+  @apply ring-4;
+  border-color: #94adff;
+  box-shadow:
+    0 10px 25px rgba(24, 36, 84, 0.08),
+    0 0 0 4px rgba(155, 182, 255, 0.2);
+  ring-color: transparent;
 }
 
 input[type="checkbox"],
@@ -36,4 +48,11 @@ input[type="radio"] {
 
 label {
   @apply text-sm font-medium text-slate-700;
+}
+
+.guided-sidebar {
+  background:
+    radial-gradient(circle at 0% 10%, rgba(71, 225, 211, 0.18), transparent 24%),
+    radial-gradient(circle at 50% 100%, rgba(55, 116, 255, 0.24), transparent 30%),
+    linear-gradient(180deg, #232851 0%, #202553 62%, #254f98 100%);
 }

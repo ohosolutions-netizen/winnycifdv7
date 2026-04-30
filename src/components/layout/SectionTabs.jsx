@@ -1,6 +1,6 @@
 export default function SectionTabs({ steps, activeSectionKey, onSelect, getStepCompletion }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-panel">
+    <div className="rounded-[1.75rem] border border-[rgba(28,39,94,0.08)] bg-white/86 px-3 py-3 shadow-[0_24px_60px_rgba(29,39,82,0.08)] backdrop-blur-sm">
       <div className="flex gap-2 overflow-x-auto">
         {steps.map((step) => {
           const active = step.key === activeSectionKey;
@@ -12,12 +12,12 @@ export default function SectionTabs({ steps, activeSectionKey, onSelect, getStep
               key={step.key}
               type="button"
               onClick={() => onSelect(step.key)}
-              className={`whitespace-nowrap rounded-lg border px-4 py-2 text-left text-sm font-semibold transition ${
+              className={`whitespace-nowrap rounded-2xl border px-4 py-3 text-left text-sm font-semibold transition ${
                 active
-                  ? "border-sky-600 bg-sky-600 text-white shadow-sm"
+                  ? "border-[#2b66f6] bg-[#2b66f6] text-white shadow-[0_20px_35px_rgba(43,102,246,0.25)]"
                   : needsAttention
-                    ? "border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100"
-                    : "border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    ? "border-[#d9deef] bg-[#f7f9ff] text-[#2a2f57] hover:bg-[#eef3ff]"
+                    : "border-[#e7ebf5] bg-[#fbfcff] text-[#646b8c] hover:bg-[#f4f7ff]"
               }`}
             >
               <div className="flex items-center gap-3">
@@ -27,8 +27,8 @@ export default function SectionTabs({ steps, activeSectionKey, onSelect, getStep
                     active
                       ? "bg-white/20 text-white"
                       : needsAttention
-                        ? "bg-amber-200 text-amber-900"
-                        : "bg-white text-slate-600"
+                        ? "bg-[#e7edff] text-[#2b4fd4]"
+                        : "bg-white text-[#647091]"
                   }`}
                 >
                   {completion}%
@@ -36,7 +36,7 @@ export default function SectionTabs({ steps, activeSectionKey, onSelect, getStep
               </div>
               <div
                 className={`mt-2 h-1.5 rounded-full ${
-                  active ? "bg-white/20" : "bg-white/80"
+                  active ? "bg-white/20" : "bg-[#e8ecf7]"
                 }`}
               >
                 <div
@@ -44,8 +44,8 @@ export default function SectionTabs({ steps, activeSectionKey, onSelect, getStep
                     active
                       ? "bg-white"
                       : needsAttention
-                        ? "bg-amber-500"
-                        : "bg-sky-500"
+                        ? "bg-[#93aefb]"
+                        : "bg-[#22d3c5]"
                   }`}
                   style={{ width: `${completion}%` }}
                 />

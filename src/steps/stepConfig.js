@@ -1,1682 +1,1407 @@
+import metadata from "../data/UK_CIF_Forms_Metadata.json";
+import { COUNTRIES } from "../lib/countries";
+import { getValue } from "../lib/utils";
+
 const YES = "Yes";
 const NO = "No";
 
-const countryField = (name, label, required = false) => ({
-  type: "country",
-  name,
-  label,
-  required,
-});
+const FORM_SECTION_CACHE = new Map();
 
-const dateField = (name, label, required = false) => ({
-  type: "date",
-  name,
-  label,
-  required,
-});
-
-const textField = (name, label, required = false) => ({
-  type: "text",
-  name,
-  label,
-  required,
-});
-
-const addressField = (name, label, required = false) => ({
-  type: "address",
-  name,
-  label,
-  required,
-  requiredKeys: ["line1", "city", "state", "postalCode", "country"],
-});
-
-const nameField = (name, label, required = false) => ({
-  type: "name",
-  name,
-  label,
-  required,
-  requiredKeys: ["firstName", "lastName"],
-});
-
-const phoneField = (name, label, required = false) => ({
-  type: "phone",
-  name,
-  label,
-  required,
-});
-
-const currencyAmountField = (name, label, required = false) => ({
-  type: "currencyAmount",
-  name,
-  label,
-  required,
-  requiredKeys: ["currency", "amount"],
-});
-
-const durationField = (name, label, required = false) => ({
-  type: "duration",
-  name,
-  label,
-  required,
-  requiredKeys: ["value", "unit"],
-});
-
-const sponsorFields = (prefix, labelSuffix = "") => [
+const DEFAULT_NAME_SUBFIELDS = [
+  { is_hidden: true, column_name: "prefix", display_name: "Prefix", link_name: "prefix" },
   {
-    type: "radio",
-    name: `${prefix}.payerType`,
-    label: `Who is paying${labelSuffix}?`,
-    options: ["Someone I know", "My employer or company", "Another company or organisation"],
-    required: true,
+    is_hidden: false,
+    column_name: "first_name",
+    display_name: "First Name/Surname/Family Name",
+    link_name: "first_name",
   },
-  textField(`${prefix}.name`, `Name of person/entity${labelSuffix}`, true),
-  addressField(`${prefix}.address`, `Address of person/entity${labelSuffix}`, true),
-  currencyAmountField(`${prefix}.amount`, `How much will they pay${labelSuffix}?`, true),
   {
-    type: "textarea",
-    name: `${prefix}.reason`,
-    label: `Why are they helping${labelSuffix}?`,
-    required: true,
+    is_hidden: false,
+    column_name: "last_name",
+    display_name: "Last Name/Given Name",
+    link_name: "last_name",
+  },
+  { is_hidden: true, column_name: "suffix", display_name: "Suffix", link_name: "suffix" },
+];
+
+const DEFAULT_ADDRESS_SUBFIELDS = [
+  {
+    is_hidden: false,
+    column_name: "address_line_1",
+    display_name: "Apartment / Building / Street",
+    link_name: "address_line_1",
+  },
+  {
+    is_hidden: false,
+    column_name: "address_line_2",
+    display_name: "Area / Landmark",
+    link_name: "address_line_2",
+  },
+  {
+    is_hidden: false,
+    column_name: "district_city",
+    display_name: "City / District",
+    link_name: "district_city",
+  },
+  {
+    is_hidden: false,
+    column_name: "state_province",
+    display_name: "State / Province",
+    link_name: "state_province",
+  },
+  {
+    is_hidden: false,
+    column_name: "postal_code",
+    display_name: "Postal Code",
+    link_name: "postal_Code",
+  },
+  { is_hidden: false, column_name: "country", display_name: "Country", link_name: "country" },
+  { is_hidden: true, column_name: "latitude", display_name: "latitude", link_name: "latitude" },
+  {
+    is_hidden: true,
+    column_name: "longitude",
+    display_name: "longitude",
+    link_name: "longitude",
   },
 ];
 
+const getSectionPath = (formName, linkName) => `${formName}.${linkName}`;
+const getFieldPath = (formName, linkName) => `${formName}.${linkName}`;
+
+function getSection(formName, sectionLinkName) {
+  const cacheKey = `${formName}:${sectionLinkName}`;
+  if (FORM_SECTION_CACHE.has(cacheKey)) {
+    return FORM_SECTION_CACHE.get(cacheKey);
+  }
+
+  const meta = metadata.forms[formName]?.meta ?? {};
+  const sections = meta.sections_summary ?? meta.field_layout ?? [];
+  const section = sections.find((item) => item.link_name === sectionLinkName);
+  FORM_SECTION_CACHE.set(cacheKey, section);
+  return section;
+}
+
+function normalizeChoices(field) {
+  if (Array.isArray(field.choices)) {
+    return field.choices.map((choice) =>
+      typeof choice === "string" ? choice : choice.value ?? choice.key ?? "",
+    );
+  }
+
+  if (field.choices === "See shared country_list") {
+    return COUNTRIES;
+  }
+
+  return [];
+}
+
+function mapFieldType(type) {
+  switch (type) {
+    case "Single Line":
+    case 1:
+      return "text";
+    case "Multi Line":
+    case 2:
+      return "textarea";
+    case "Email":
+    case 3:
+      return "email";
+    case "Number":
+    case 5:
+      return "number";
+    case "Date":
+    case 10:
+      return "date";
+    case "Dropdown":
+    case 12:
+      return "select";
+    case "Radio":
+    case 13:
+      return "radio";
+    case 16:
+      return "boolean";
+    case 21:
+    case "Subform":
+      return "array";
+    case 24:
+      return "info";
+    case "Phone":
+    case 27:
+      return "phone";
+    case 29:
+    case "Name":
+      return "name";
+    case 30:
+    case "Address":
+      return "address";
+    default:
+      return "text";
+  }
+}
+
+function getMainVisitReason(values) {
+  return (
+    getValue(values, "UK_CIF_1.What_is_the_main_reason_for_your_visit_to_the_UK") ??
+    getValue(values, "UK_CIF_2.What_is_the_main_reason_for_your_visit_to_the_UK1")
+  );
+}
+
+function inCheckbox(values, path, expected) {
+  const current = getValue(values, path);
+  return Array.isArray(current) && current.includes(expected);
+}
+
+const FIELD_OVERRIDES = {
+  "UK_CIF_1::Contact_details_Personal_Information::Do_you_have_an_email_address": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_1.Who_does_this_email_address_belong_to") === "Some one else",
+    required: (scope, root) =>
+      getValue(root, "UK_CIF_1.Who_does_this_email_address_belong_to") === "Some one else",
+  },
+  "UK_CIF_1::Contact_details_Personal_Information::Provide_your_own_email_address": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_1.Who_does_this_email_address_belong_to") === "Some one else" &&
+      getValue(root, "UK_CIF_1.Do_you_have_an_email_address") === YES,
+    required: (scope, root) =>
+      getValue(root, "UK_CIF_1.Who_does_this_email_address_belong_to") === "Some one else" &&
+      getValue(root, "UK_CIF_1.Do_you_have_an_email_address") === YES,
+  },
+  "UK_CIF_1::Applicant_s_personal_information::Your_other_name": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_1.Are_you_now_or_have_you_ever_been_known_by_another_name") === YES,
+    required: (scope, root) =>
+      getValue(root, "UK_CIF_1.Are_you_now_or_have_you_ever_been_known_by_another_name") === YES,
+  },
+  "UK_CIF_1::Applicant_s_personal_information::Give_more_details_about_your_living_situation_such_as_who_you_live_with_and_who_owns_the_property":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(root, "UK_CIF_1.What_is_the_ownership_status_of_your_home") === "Other",
+      required: (scope, root) =>
+        getValue(root, "UK_CIF_1.What_is_the_ownership_status_of_your_home") === "Other",
+    },
+  "UK_CIF_1::Applicant_s_personal_information::Correspondence_Address": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_1.Is_this_address_also_your_correspondence_address") === NO,
+    required: (scope, root) =>
+      getValue(root, "UK_CIF_1.Is_this_address_also_your_correspondence_address") === NO,
+  },
+  "UK_CIF_1::Do_you_currently_hold_or_have_you_ever_held_any_other_nationality_or_citizenship::Country_of_other_Nationality":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(
+          root,
+          "UK_CIF_1.Do_you_currently_hold_or_have_you_ever_held_any_other_nationality_or_citizenship2",
+        ) === YES,
+      required: (scope, root) =>
+        getValue(
+          root,
+          "UK_CIF_1.Do_you_currently_hold_or_have_you_ever_held_any_other_nationality_or_citizenship2",
+        ) === YES,
+    },
+  "UK_CIF_1::Do_you_currently_hold_or_have_you_ever_held_any_other_nationality_or_citizenship::Provide_date_since_when_you_hold_this_nationality":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(
+          root,
+          "UK_CIF_1.Do_you_currently_hold_or_have_you_ever_held_any_other_nationality_or_citizenship2",
+        ) === YES,
+      required: (scope, root) =>
+        getValue(
+          root,
+          "UK_CIF_1.Do_you_currently_hold_or_have_you_ever_held_any_other_nationality_or_citizenship2",
+        ) === YES,
+    },
+  "UK_CIF_1::Do_you_currently_hold_or_have_you_ever_held_any_other_nationality_or_citizenship::Do_you_still_hold_this_nationality_or_citizenship":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(
+          root,
+          "UK_CIF_1.Do_you_currently_hold_or_have_you_ever_held_any_other_nationality_or_citizenship2",
+        ) === YES,
+      required: (scope, root) =>
+        getValue(
+          root,
+          "UK_CIF_1.Do_you_currently_hold_or_have_you_ever_held_any_other_nationality_or_citizenship2",
+        ) === YES,
+    },
+  "UK_CIF_1::Do_you_currently_hold_or_have_you_ever_held_any_other_nationality_or_citizenship::Till_which_date_you_held_this_nationality":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(
+          root,
+          "UK_CIF_1.Do_you_currently_hold_or_have_you_ever_held_any_other_nationality_or_citizenship2",
+        ) === YES &&
+        getValue(root, "UK_CIF_1.Do_you_still_hold_this_nationality_or_citizenship") === NO,
+      required: (scope, root) =>
+        getValue(
+          root,
+          "UK_CIF_1.Do_you_currently_hold_or_have_you_ever_held_any_other_nationality_or_citizenship2",
+        ) === YES &&
+        getValue(root, "UK_CIF_1.Do_you_still_hold_this_nationality_or_citizenship") === NO,
+    },
+  "UK_CIF_1::Do_you_currently_hold_or_have_you_ever_held_any_other_nationality_or_citizenship::Can_you_provide_a_valid_passport_for_your_other_nationality":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(
+          root,
+          "UK_CIF_1.Do_you_currently_hold_or_have_you_ever_held_any_other_nationality_or_citizenship2",
+        ) === YES,
+      required: (scope, root) =>
+        getValue(
+          root,
+          "UK_CIF_1.Do_you_currently_hold_or_have_you_ever_held_any_other_nationality_or_citizenship2",
+        ) === YES,
+    },
+  "UK_CIF_1::Do_you_currently_hold_or_have_you_ever_held_any_other_nationality_or_citizenship::Passport_number_Other_nationality":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(root, "UK_CIF_1.Can_you_provide_a_valid_passport_for_your_other_nationality") ===
+        YES,
+      required: (scope, root) =>
+        getValue(root, "UK_CIF_1.Can_you_provide_a_valid_passport_for_your_other_nationality") ===
+        YES,
+    },
+  "UK_CIF_1::Do_you_currently_hold_or_have_you_ever_held_any_other_nationality_or_citizenship::Issuing_authority_Other_nationality":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(root, "UK_CIF_1.Can_you_provide_a_valid_passport_for_your_other_nationality") ===
+        YES,
+      required: (scope, root) =>
+        getValue(root, "UK_CIF_1.Can_you_provide_a_valid_passport_for_your_other_nationality") ===
+        YES,
+    },
+  "UK_CIF_1::Do_you_currently_hold_or_have_you_ever_held_any_other_nationality_or_citizenship::Passport_issue_date_Other_nationality":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(root, "UK_CIF_1.Can_you_provide_a_valid_passport_for_your_other_nationality") ===
+        YES,
+      required: (scope, root) =>
+        getValue(root, "UK_CIF_1.Can_you_provide_a_valid_passport_for_your_other_nationality") ===
+        YES,
+    },
+  "UK_CIF_1::Do_you_currently_hold_or_have_you_ever_held_any_other_nationality_or_citizenship::Passport_expiry_date_Other_nationality":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(root, "UK_CIF_1.Can_you_provide_a_valid_passport_for_your_other_nationality") ===
+        YES,
+      required: (scope, root) =>
+        getValue(root, "UK_CIF_1.Can_you_provide_a_valid_passport_for_your_other_nationality") ===
+        YES,
+    },
+  "UK_CIF_3::Section2::Date_of_visa_issue": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_3.Have_you_been_issued_with_a_UK_visa_in_the_past_10_years") === YES,
+    required: (scope, root) =>
+      getValue(root, "UK_CIF_3.Have_you_been_issued_with_a_UK_visa_in_the_past_10_years") === YES,
+  },
+  "UK_CIF_3::Section2::Date_of_application": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_3.Have_you_applied_for_leave_to_remain_in_the_UK_in_the_past_10_years") ===
+      YES,
+    required: (scope, root) =>
+      getValue(root, "UK_CIF_3.Have_you_applied_for_leave_to_remain_in_the_UK_in_the_past_10_years") ===
+      YES,
+  },
+  "UK_CIF_3::Section2::What_was_the_result_of_your_application": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_3.Have_you_applied_for_leave_to_remain_in_the_UK_in_the_past_10_years") ===
+      YES,
+    required: (scope, root) =>
+      getValue(root, "UK_CIF_3.Have_you_applied_for_leave_to_remain_in_the_UK_in_the_past_10_years") ===
+      YES,
+  },
+  "UK_CIF_1::Employment_details::Employer_s_name": {
+    visibleWhen: (scope, root) =>
+      inCheckbox(root, "UK_CIF_1.What_is_your_employment_status", "Employed"),
+    required: (scope, root) =>
+      inCheckbox(root, "UK_CIF_1.What_is_your_employment_status", "Employed"),
+  },
+  "UK_CIF_1::Employment_details::Employer_s_address": {
+    visibleWhen: (scope, root) =>
+      inCheckbox(root, "UK_CIF_1.What_is_your_employment_status", "Employed"),
+    required: (scope, root) =>
+      inCheckbox(root, "UK_CIF_1.What_is_your_employment_status", "Employed"),
+  },
+  "UK_CIF_1::Employment_details::Employer_s_telephone_number": {
+    visibleWhen: (scope, root) =>
+      inCheckbox(root, "UK_CIF_1.What_is_your_employment_status", "Employed"),
+  },
+  "UK_CIF_1::Employment_details::Date_you_started_working": {
+    visibleWhen: (scope, root) =>
+      inCheckbox(root, "UK_CIF_1.What_is_your_employment_status", "Employed"),
+  },
+  "UK_CIF_1::Employment_details::Your_job_title": {
+    visibleWhen: (scope, root) =>
+      inCheckbox(root, "UK_CIF_1.What_is_your_employment_status", "Employed"),
+  },
+  "UK_CIF_1::Employment_details::How_much_do_you_earn_each_month_after_tax": {
+    visibleWhen: (scope, root) =>
+      inCheckbox(root, "UK_CIF_1.What_is_your_employment_status", "Employed"),
+  },
+  "UK_CIF_1::Employment_details::Amount_earning_Employed": {
+    visibleWhen: (scope, root) =>
+      inCheckbox(root, "UK_CIF_1.What_is_your_employment_status", "Employed"),
+  },
+  "UK_CIF_1::Employment_details::Describe_your_job": {
+    visibleWhen: (scope, root) =>
+      inCheckbox(root, "UK_CIF_1.What_is_your_employment_status", "Employed"),
+  },
+  "UK_CIF_1::Applicant_s_self_employment_details::What_is_your_job": {
+    visibleWhen: (scope, root) =>
+      inCheckbox(root, "UK_CIF_1.What_is_your_employment_status", "Self-Employed"),
+    required: (scope, root) =>
+      inCheckbox(root, "UK_CIF_1.What_is_your_employment_status", "Self-Employed"),
+  },
+  "UK_CIF_1::Applicant_s_self_employment_details::How_much_do_you_earn_from_this_job_in_a_year": {
+    visibleWhen: (scope, root) =>
+      inCheckbox(root, "UK_CIF_1.What_is_your_employment_status", "Self-Employed"),
+  },
+  "UK_CIF_1::Applicant_s_self_employment_details::Amount_earning_Self_Employed": {
+    visibleWhen: (scope, root) =>
+      inCheckbox(root, "UK_CIF_1.What_is_your_employment_status", "Self-Employed"),
+  },
+  "UK_CIF_1::Income_and_savings::Please_choose_appropriate_option_for_you_from_below": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_1.Do_you_have_another_income_or_any_savings") === YES,
+    required: (scope, root) =>
+      getValue(root, "UK_CIF_1.Do_you_have_another_income_or_any_savings") === YES,
+  },
+  "UK_CIF_1::Income_and_savings::What_kind_of_regular_additional_income_do_you_have": {
+    visibleWhen: (scope, root) =>
+      inCheckbox(
+        root,
+        "UK_CIF_1.Please_choose_appropriate_option_for_you_from_below",
+        "Other regular additional income",
+      ),
+    required: (scope, root) =>
+      inCheckbox(
+        root,
+        "UK_CIF_1.Please_choose_appropriate_option_for_you_from_below",
+        "Other regular additional income",
+      ),
+  },
+  "UK_CIF_1::Income_and_savings::Total_amount_of_regular_additional_income_that_you_get_in_a_year":
+    {
+      visibleWhen: (scope, root) =>
+        inCheckbox(
+          root,
+          "UK_CIF_1.Please_choose_appropriate_option_for_you_from_below",
+          "Other regular additional income",
+        ),
+    },
+  "UK_CIF_1::Income_and_savings::Your_total_additional_income": {
+    visibleWhen: (scope, root) =>
+      inCheckbox(
+        root,
+        "UK_CIF_1.Please_choose_appropriate_option_for_you_from_below",
+        "Other regular additional income",
+      ),
+  },
+  "UK_CIF_1::Income_and_savings::How_much_money_do_you_have_in_savings_in_GBP": {
+    visibleWhen: (scope, root) =>
+      inCheckbox(root, "UK_CIF_1.Please_choose_appropriate_option_for_you_from_below", "Savings"),
+  },
+  "UK_CIF_1::Visit_details::Who_is_paying_towards_the_cost_of_your_visit": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_1.Will_anyone_be_paying_towards_the_cost_of_your_visit") === YES,
+  },
+  "UK_CIF_1::Visit_details::Name_of_the_person_entity_who_is_paying_cost_for_your_visit": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_1.Will_anyone_be_paying_towards_the_cost_of_your_visit") === YES,
+  },
+  "UK_CIF_1::Visit_details::Address_of_the_person_entity_who_is_paying_cost_for_your_visit": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_1.Will_anyone_be_paying_towards_the_cost_of_your_visit") === YES,
+  },
+  "UK_CIF_1::Visit_details::How_much_money_will_they_be_paying_towards_your_visit": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_1.Will_anyone_be_paying_towards_the_cost_of_your_visit") === YES,
+  },
+  "UK_CIF_1::Visit_details::Amount_they_pay_for_your_visit": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_1.Will_anyone_be_paying_towards_the_cost_of_your_visit") === YES,
+  },
+  "UK_CIF_1::Visit_details::Why_are_they_helping_to_pay_for_your_visit": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_1.Will_anyone_be_paying_towards_the_cost_of_your_visit") === YES,
+  },
+  "UK_CIF_1::Visit_details::Will_anyone_other_be_paying_towards_the_cost_of_your_visit_2nd_Person":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(root, "UK_CIF_1.Will_anyone_be_paying_towards_the_cost_of_your_visit") === YES,
+    },
+  "UK_CIF_1::Visit_details::Who_is_paying_towards_the_cost_of_your_visit_2nd_Person": {
+    visibleWhen: (scope, root) =>
+      getValue(
+        root,
+        "UK_CIF_1.Will_anyone_other_be_paying_towards_the_cost_of_your_visit_2nd_Person",
+      ) === YES,
+  },
+  "UK_CIF_1::Visit_details::Name_of_the_person_entity_who_is_paying_cost_for_your_visit1": {
+    visibleWhen: (scope, root) =>
+      getValue(
+        root,
+        "UK_CIF_1.Will_anyone_other_be_paying_towards_the_cost_of_your_visit_2nd_Person",
+      ) === YES,
+  },
+  "UK_CIF_1::Visit_details::Amount_the_second_person_will_pay_for_your_visit": {
+    visibleWhen: (scope, root) =>
+      getValue(
+        root,
+        "UK_CIF_1.Will_anyone_other_be_paying_towards_the_cost_of_your_visit_2nd_Person",
+      ) === YES,
+  },
+  "UK_CIF_1::Visit_details::Why_are_they_helping_to_pay_for_your_visit_2nd_Person": {
+    visibleWhen: (scope, root) =>
+      getValue(
+        root,
+        "UK_CIF_1.Will_anyone_other_be_paying_towards_the_cost_of_your_visit_2nd_Person",
+      ) === YES,
+  },
+  "UK_CIF_1::Visit_details::Which_language_would_you_prefer_to_use": {
+    visibleWhen: (scope, root) =>
+      getValue(
+        root,
+        "UK_CIF_1.UK_officials_may_have_to_talk_to_you_about_your_application_Which_language_would_you_prefer_to_use",
+      ) === "Other",
+    required: (scope, root) =>
+      getValue(
+        root,
+        "UK_CIF_1.UK_officials_may_have_to_talk_to_you_about_your_application_Which_language_would_you_prefer_to_use",
+      ) === "Other",
+  },
+  "UK_CIF_2::Visit_purpose::What_is_the_main_reason_for_your_holiday_visit_to_the_UK": {
+    visibleWhen: (scope, root) =>
+      getMainVisitReason(root) === "Tourism (including visiting family and friends)",
+  },
+  "UK_CIF_2::Visit_purpose::What_is_the_main_reason_for_your_business_visit_to_the_UK": {
+    visibleWhen: (scope, root) =>
+      getMainVisitReason(root) === "Business (including sports and entertainment)",
+  },
+  "UK_CIF_2::Visit_purpose::What_business_will_you_be_doing_in_the_UK": {
+    visibleWhen: (scope, root) =>
+      getMainVisitReason(root) === "Business (including sports and entertainment)",
+  },
+  "UK_CIF_2::Visit_purpose::Who_will_pay_you_for_this_paid_engagement": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.What_is_the_main_reason_for_your_business_visit_to_the_UK") ===
+      "Permitted Paid Engagement",
+  },
+  "UK_CIF_2::Visit_purpose::Which_of_the_following_describes_your_main_form_of_Permitted_Paid_Engagement_in_the_UK":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(root, "UK_CIF_2.What_is_the_main_reason_for_your_business_visit_to_the_UK") ===
+        "Permitted Paid Engagement",
+    },
+  "UK_CIF_2::Visit_purpose::What_is_the_main_reason_for_your_transit_visit_through_the_UK": {
+    visibleWhen: (scope, root) => getMainVisitReason(root) === "Transit through the UK",
+  },
+  "UK_CIF_2::Visit_purpose::Where_will_you_arrive_in_the_UK": {
+    visibleWhen: (scope, root) => getMainVisitReason(root) === "Transit through the UK",
+  },
+  "UK_CIF_2::Visit_purpose::What_is_the_flight_number_train_service_or_ship_name_that_you_will_arrive_on_include_operator_name":
+    {
+      visibleWhen: (scope, root) => getMainVisitReason(root) === "Transit through the UK",
+    },
+  "UK_CIF_2::Visit_purpose::Where_will_you_depart_the_UK_from": {
+    visibleWhen: (scope, root) => getMainVisitReason(root) === "Transit through the UK",
+  },
+  "UK_CIF_2::Visit_purpose::What_is_the_flight_number_train_service_or_ship_name_that_you_will_depart_on":
+    {
+      visibleWhen: (scope, root) => getMainVisitReason(root) === "Transit through the UK",
+    },
+  "UK_CIF_2::Visit_purpose::Which_country_are_you_travelling_on_to_from_the_UK": {
+    visibleWhen: (scope, root) => getMainVisitReason(root) === "Transit through the UK",
+  },
+  "UK_CIF_2::Visit_purpose::Why_are_you_going_to_this_country": {
+    visibleWhen: (scope, root) => getMainVisitReason(root) === "Transit through the UK",
+  },
+  "UK_CIF_2::Visit_purpose::Details_of_your_visit": {
+    visibleWhen: (scope, root) =>
+      getMainVisitReason(root) === "Transit through the UK" &&
+      getValue(root, "UK_CIF_2.Why_are_you_going_to_this_country") === "Other",
+  },
+  "UK_CIF_2::Visit_purpose::Why_are_you_travelling_through_the_UK": {
+    visibleWhen: (scope, root) => getMainVisitReason(root) === "Transit through the UK",
+  },
+  "UK_CIF_2::Visit_purpose::Do_you_have_a_valid_visa_or_residence_permit_for_the_country_you_are_travelling_to":
+    {
+      visibleWhen: (scope, root) => getMainVisitReason(root) === "Transit through the UK",
+    },
+  "UK_CIF_2::Visit_purpose::What_is_the_reference_number_of_your_permit_or_visa_to_this_country":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(
+          root,
+          "UK_CIF_2.Do_you_have_a_valid_visa_or_residence_permit_for_the_country_you_are_travelling_to",
+        ) === YES,
+    },
+  "UK_CIF_2::Visit_purpose::What_is_the_date_of_issue_for_your_visa": {
+    visibleWhen: (scope, root) =>
+      getValue(
+        root,
+        "UK_CIF_2.Do_you_have_a_valid_visa_or_residence_permit_for_the_country_you_are_travelling_to",
+      ) === YES,
+  },
+  "UK_CIF_2::Visit_purpose::Where_was_the_visa_issued": {
+    visibleWhen: (scope, root) =>
+      getValue(
+        root,
+        "UK_CIF_2.Do_you_have_a_valid_visa_or_residence_permit_for_the_country_you_are_travelling_to",
+      ) === YES,
+  },
+  "UK_CIF_2::Return_trip_information::Will_you_be_travelling_back_through_the_UK_following_your_visit_to_another_country":
+    {
+      visibleWhen: (scope, root) => getMainVisitReason(root) === "Transit through the UK",
+    },
+  "UK_CIF_2::Return_trip_information::Where_will_you_arrive_in_the_UK_while_your_return_trip": {
+    visibleWhen: (scope, root) =>
+      getValue(
+        root,
+        "UK_CIF_2.Will_you_be_travelling_back_through_the_UK_following_your_visit_to_another_country",
+      ) === YES,
+  },
+  "UK_CIF_2::Return_trip_information::What_is_the_flight_number_train_service_or_ship_name_that_you_will_arrive_on_while_return_trip":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(
+          root,
+          "UK_CIF_2.Will_you_be_travelling_back_through_the_UK_following_your_visit_to_another_country",
+        ) === YES,
+    },
+  "UK_CIF_2::Return_trip_information::Where_will_you_depart_the_UK_from_while_your_return_trip": {
+    visibleWhen: (scope, root) =>
+      getValue(
+        root,
+        "UK_CIF_2.Will_you_be_travelling_back_through_the_UK_following_your_visit_to_another_country",
+      ) === YES,
+  },
+  "UK_CIF_2::Return_trip_information::What_is_the_flight_number_train_service_or_ship_name_that_you_will_depart_on_while_return_trip":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(
+          root,
+          "UK_CIF_2.Will_you_be_travelling_back_through_the_UK_following_your_visit_to_another_country",
+        ) === YES,
+    },
+  "UK_CIF_2::Your_work_on_a_ship_or_aircraft::Which_organisation_or_agent_has_arranged_this_trip_for_you":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(root, "UK_CIF_2.What_is_the_main_reason_for_your_transit_visit_through_the_UK") ===
+        "To start work on a ship or aircraft",
+    },
+  "UK_CIF_2::Your_work_on_a_ship_or_aircraft::When_do_you_expect_to_depart_the_UK": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.What_is_the_main_reason_for_your_transit_visit_through_the_UK") ===
+      "To start work on a ship or aircraft",
+  },
+  "UK_CIF_2::Your_work_on_a_ship_or_aircraft::Where_will_you_depart_the_UK_from_to_work_on_ship_or_aircraft":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(
+          root,
+          "UK_CIF_2.What_is_the_main_reason_for_your_transit_visit_through_the_UK",
+        ) === "To start work on a ship or aircraft",
+    },
+  "UK_CIF_2::Your_work_on_a_ship_or_aircraft::What_is_the_flight_number_or_name_of_the_ship_that_you_will_leave_the_UK_on":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(
+          root,
+          "UK_CIF_2.What_is_the_main_reason_for_your_transit_visit_through_the_UK",
+        ) === "To start work on a ship or aircraft",
+    },
+  "UK_CIF_2::Your_work_on_a_ship_or_aircraft::What_work_will_you_be_doing_on_the_aircraft_or_ship":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(
+          root,
+          "UK_CIF_2.What_is_the_main_reason_for_your_transit_visit_through_the_UK",
+        ) === "To start work on a ship or aircraft",
+    },
+  "UK_CIF_2::Reason_for_your_academic_visit::What_is_the_main_reason_for_your_academic_visit_to_the_UK":
+    {
+      visibleWhen: (scope, root) =>
+        getMainVisitReason(root)?.startsWith("Academic visit") ||
+        getMainVisitReason(root) === "Academic visit",
+    },
+  "UK_CIF_2::Reason_for_your_academic_visit::What_is_your_field_of_academic_expertise": {
+    visibleWhen: (scope, root) =>
+      getMainVisitReason(root)?.startsWith("Academic visit") ||
+      getMainVisitReason(root) === "Academic visit",
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Are_you_currently_working_in_this_field_at_an_academic_institution_or_higher_education_facility_ov":
+    {
+      visibleWhen: (scope, root) =>
+        getMainVisitReason(root)?.startsWith("Academic visit") ||
+        getMainVisitReason(root) === "Academic visit",
+    },
+  "UK_CIF_2::Reason_for_your_academic_visit::What_is_the_name_of_the_academic_institution_or_higher_education_facility_you_work_at":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(
+          root,
+          "UK_CIF_2.Are_you_currently_working_in_this_field_at_an_academic_institution_or_higher_education_facility_ov",
+        ) === YES,
+    },
+  "UK_CIF_2::Reason_for_your_academic_visit::What_is_the_address_of_the_academic_institution_or_higher_education_facility_you_work_at":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(
+          root,
+          "UK_CIF_2.Are_you_currently_working_in_this_field_at_an_academic_institution_or_higher_education_facility_ov",
+        ) === YES,
+    },
+  "UK_CIF_2::Reason_for_your_academic_visit::What_professional_qualifications_or_experience_do_you_hold":
+    {
+      visibleWhen: (scope, root) =>
+        getMainVisitReason(root)?.startsWith("Academic visit") ||
+        getMainVisitReason(root) === "Academic visit",
+    },
+  "UK_CIF_2::Reason_for_your_academic_visit::What_benefits_will_you_gain_from_this_trip_to_the_UK":
+    {
+      visibleWhen: (scope, root) =>
+        getMainVisitReason(root)?.startsWith("Academic visit") ||
+        getMainVisitReason(root) === "Academic visit",
+    },
+  "UK_CIF_2::Section::Do_you_need_to_obtain_permission_from_the_ATAS": {
+    visibleWhen: (scope, root) =>
+      getMainVisitReason(root)?.startsWith("Academic visit") ||
+      getMainVisitReason(root) === "Academic visit",
+  },
+  "UK_CIF_2::Section::What_is_your_Academic_Technology_Approval_Scheme_ATAS_reference_number": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Do_you_need_to_obtain_permission_from_the_ATAS") === YES,
+  },
+  "UK_CIF_2::Section::Will_you_be_paid_for_any_of_your_activities_while_in_the_UK": {
+    visibleWhen: (scope, root) =>
+      getMainVisitReason(root)?.startsWith("Academic visit") ||
+      getMainVisitReason(root) === "Academic visit",
+  },
+  "UK_CIF_2::Section::Who_will_be_paying_you_while_you_are_in_the_UK": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Will_you_be_paid_for_any_of_your_activities_while_in_the_UK") === YES,
+  },
+  "UK_CIF_2::Section::How_much_will_you_be_paid": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Will_you_be_paid_for_any_of_your_activities_while_in_the_UK") === YES,
+  },
+  "UK_CIF_2::Section::Amount_you_will_receive": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Will_you_be_paid_for_any_of_your_activities_while_in_the_UK") === YES,
+  },
+  "UK_CIF_2::Section::What_are_you_being_paid_for": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Will_you_be_paid_for_any_of_your_activities_while_in_the_UK") === YES,
+  },
+  "UK_CIF_2::Section::Provide_activities_you_are_planning_to_do_in_UK": {
+    visibleWhen: (scope, root) =>
+      getMainVisitReason(root)?.startsWith("Academic visit") ||
+      getMainVisitReason(root) === "Academic visit",
+  },
+  "UK_CIF_2::Section::How_long_do_you_plan_to_come_to_the_UK_for": {
+    visibleWhen: (scope, root) =>
+      getMainVisitReason(root)?.startsWith("Academic visit") ||
+      getMainVisitReason(root) === "Academic visit",
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Tell_us_about_your_future_spouse_or_civil_partner": {
+    visibleWhen: (scope, root) => getMainVisitReason(root) === "Marriage or civil partnership",
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Passport_number": {
+    visibleWhen: (scope, root) => getMainVisitReason(root) === "Marriage or civil partnership",
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Country_of_nationality_Future_Spouse": {
+    visibleWhen: (scope, root) => getMainVisitReason(root) === "Marriage or civil partnership",
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Date_of_your_wedding_or_civil_ceremony": {
+    visibleWhen: (scope, root) => getMainVisitReason(root) === "Marriage or civil partnership",
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Address_of_the_venue": {
+    visibleWhen: (scope, root) => getMainVisitReason(root) === "Marriage or civil partnership",
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Have_you_given_notice_at_a_Register_Office_in_the_UK":
+    {
+      visibleWhen: (scope, root) => getMainVisitReason(root) === "Marriage or civil partnership",
+    },
+  "UK_CIF_2::Reason_for_your_academic_visit::Have_you_been_married_or_in_a_civil_partnership_before":
+    {
+      visibleWhen: (scope, root) => getMainVisitReason(root) === "Marriage or civil partnership",
+    },
+  "UK_CIF_2::Reason_for_your_academic_visit::Where_will_you_go_for_medical_treatment": {
+    visibleWhen: (scope, root) =>
+      getMainVisitReason(root) === "Private medical treatment or organ donation",
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Clinic_or_Hospital_Address": {
+    visibleWhen: (scope, root) =>
+      getMainVisitReason(root) === "Private medical treatment or organ donation",
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Clinic_or_Hospital_Telephone_number": {
+    visibleWhen: (scope, root) =>
+      getMainVisitReason(root) === "Private medical treatment or organ donation",
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Does_your_medical_treatment_involve_organ_donation":
+    {
+      visibleWhen: (scope, root) =>
+        getMainVisitReason(root) === "Private medical treatment or organ donation",
+    },
+  "UK_CIF_2::Reason_for_your_academic_visit::Provide_details_about_the_treatment_you_will_have": {
+    visibleWhen: (scope, root) =>
+      getMainVisitReason(root) === "Private medical treatment or organ donation",
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Full_name_of_the_intended_recipient_who_will_be_receiving_the_organ_s_from_you":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(root, "UK_CIF_2.Does_your_medical_treatment_involve_organ_donation") === YES,
+    },
+  "UK_CIF_2::Reason_for_your_academic_visit::Select_which_type_of_visa_leave_to_enter_or_remain_or_other_permission_they_have":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(root, "UK_CIF_2.Does_your_medical_treatment_involve_organ_donation") === YES,
+    },
+  "UK_CIF_2::Reason_for_your_academic_visit::What_type_of_visa_leave_to_enter_or_remain_or_other_permission_do_they_have":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(root, "UK_CIF_2.Select_which_type_of_visa_leave_to_enter_or_remain_or_other_permission_they_have") ===
+        "Other",
+    },
+  "UK_CIF_2::Reason_for_your_academic_visit::Organ_receiver_s_relationship_to_you": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Does_your_medical_treatment_involve_organ_donation") === YES,
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Are_you_receiving_payment_for_this_donation": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Does_your_medical_treatment_involve_organ_donation") === YES,
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::How_much_will_you_be_paid_for_organ_donation": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Are_you_receiving_payment_for_this_donation") === YES,
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Amount_you_will_receive_for_organ_donation": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Are_you_receiving_payment_for_this_donation") === YES,
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Start_date_of_treatment": {
+    visibleWhen: (scope, root) =>
+      getMainVisitReason(root) === "Private medical treatment or organ donation",
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::End_date_of_treatment": {
+    visibleWhen: (scope, root) =>
+      getMainVisitReason(root) === "Private medical treatment or organ donation",
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Will_you_pay_for_the_medical_treatment_yourself": {
+    visibleWhen: (scope, root) =>
+      getMainVisitReason(root) === "Private medical treatment or organ donation",
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Who_is_paying_towards_the_cost_of_your_treatment": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Will_you_pay_for_the_medical_treatment_yourself") === NO,
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Name_of_the_charity": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Who_is_paying_towards_the_cost_of_your_treatment") === "A charity",
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Name_of_the_person_you_have_contact_with_in_the_charity_if_known":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(root, "UK_CIF_2.Who_is_paying_towards_the_cost_of_your_treatment") === "A charity",
+    },
+  "UK_CIF_2::Reason_for_your_academic_visit::Name_of_the_person_who_is_helping_you_for_treatment":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(root, "UK_CIF_2.Who_is_paying_towards_the_cost_of_your_treatment") === "Other",
+    },
+  "UK_CIF_2::Reason_for_your_academic_visit::Address_of_the_charity_or_person_who_is_helping": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Will_you_pay_for_the_medical_treatment_yourself") === NO,
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Telephone_number_of_charity_or_person_who_is_helping":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(root, "UK_CIF_2.Will_you_pay_for_the_medical_treatment_yourself") === NO,
+    },
+  "UK_CIF_2::Reason_for_your_academic_visit::How_much_money_will_they_be_paying_towards_your_treatment":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(root, "UK_CIF_2.Will_you_pay_for_the_medical_treatment_yourself") === NO,
+    },
+  "UK_CIF_2::Reason_for_your_academic_visit::Why_are_they_helping_to_pay_for_your_treatment": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Will_you_pay_for_the_medical_treatment_yourself") === NO,
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Are_you_enrolled_or_accepted_on_a_UK_course_at_an_accredited_institution":
+    {
+      visibleWhen: (scope, root) =>
+        getMainVisitReason(root)?.startsWith("Short-term study") ||
+        getMainVisitReason(root) === "Short-term study (up to 6 months)",
+    },
+  "UK_CIF_2::Reason_for_your_academic_visit::Is_the_course_you_plan_on_studying_a_recreational_course_lasting_no_longer_than_30_days":
+    {
+      visibleWhen: (scope, root) =>
+        getMainVisitReason(root)?.startsWith("Short-term study") ||
+        getMainVisitReason(root) === "Short-term study (up to 6 months)",
+    },
+  "UK_CIF_2::Reason_for_your_academic_visit::Institution_name": {
+    visibleWhen: (scope, root) =>
+      getMainVisitReason(root)?.startsWith("Short-term study") ||
+      getMainVisitReason(root) === "Short-term study (up to 6 months)",
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Course_name": {
+    visibleWhen: (scope, root) =>
+      getMainVisitReason(root)?.startsWith("Short-term study") ||
+      getMainVisitReason(root) === "Short-term study (up to 6 months)",
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Qualification_you_will_get": {
+    visibleWhen: (scope, root) =>
+      getMainVisitReason(root)?.startsWith("Short-term study") ||
+      getMainVisitReason(root) === "Short-term study (up to 6 months)",
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Course_start_date": {
+    visibleWhen: (scope, root) =>
+      getMainVisitReason(root)?.startsWith("Short-term study") ||
+      getMainVisitReason(root) === "Short-term study (up to 6 months)",
+  },
+  "UK_CIF_2::Reason_for_your_academic_visit::Course_end_date": {
+    visibleWhen: (scope, root) =>
+      getMainVisitReason(root)?.startsWith("Short-term study") ||
+      getMainVisitReason(root) === "Short-term study (up to 6 months)",
+  },
+  "UK_CIF_2::Visits_to_organisations_in_the_UK::Organisation_name": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Will_you_be_visiting_a_company_or_organisation_in_the_UK") === YES,
+  },
+  "UK_CIF_2::Visits_to_organisations_in_the_UK::Have_you_been_invited_to_visit_by_someone_who_works_there":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(root, "UK_CIF_2.Will_you_be_visiting_a_company_or_organisation_in_the_UK") === YES,
+    },
+  "UK_CIF_2::Visits_to_organisations_in_the_UK::Name_of_inviter": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Have_you_been_invited_to_visit_by_someone_who_works_there") === YES,
+  },
+  "UK_CIF_2::Visits_to_organisations_in_the_UK::What_sort_of_work_does_the_organisation_do": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Will_you_be_visiting_a_company_or_organisation_in_the_UK") === YES,
+  },
+  "UK_CIF_2::Visits_to_organisations_in_the_UK::Organisation_Telephone_number": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Will_you_be_visiting_a_company_or_organisation_in_the_UK") === YES,
+  },
+  "UK_CIF_2::Visits_to_organisations_in_the_UK::Enter_the_organisation_s_address": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Will_you_be_visiting_a_company_or_organisation_in_the_UK") === YES,
+  },
+  "UK_CIF_2::Family_Information::Spouse_s_address": {
+    visibleWhen: (scope, root) => getValue(root, "UK_CIF_2.Do_they_currently_live_with_you") === NO,
+  },
+  "UK_CIF_2::Family_Information::Spouse_s_passport_number": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Will_they_be_travelling_with_you_to_the_UK") === YES,
+  },
+  "UK_CIF_2::Dependent_details::Dependent_details": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Does_anyone_rely_on_you_for_financial_support") === YES,
+  },
+  "UK_CIF_2::Section2::Father_s_Country_of_nationality_when_you_were_born": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Have_your_father_always_had_the_same_nationality") === NO,
+  },
+  "UK_CIF_2::Section2::Mother_s_Country_of_nationality_when_you_were_born": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Have_your_mother_always_had_the_same_nationality") === NO,
+  },
+  "UK_CIF_2::Relatives_In_the_UK::Relatives_In_the_UK": {
+    visibleWhen: (scope, root) => getValue(root, "UK_CIF_2.Do_you_have_any_family_in_the_UK") === YES,
+  },
+  "UK_CIF_2::Adults_travelling_with_you::Which_adult_will_travel_with_you_if_two_adults_are_travelling_with_you":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(root, "UK_CIF_2.How_many_adults_do_you_want_to_list_on_your_visa") === "2 adults",
+    },
+  "UK_CIF_2::Adults_travelling_with_you::Which_adult_will_travel_with_you_if_single_adult_is_travelling_with_you":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(root, "UK_CIF_2.How_many_adults_do_you_want_to_list_on_your_visa") === "1 adult",
+    },
+  "UK_CIF_2::Adults_travelling_with_you::Company_or_group_name": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Will_you_be_travelling_to_the_UK_as_part_of_an_organised_group") ===
+      YES,
+  },
+  "UK_CIF_2::Adults_travelling_with_you::Who_will_you_be_travelling_with_to_the_UK": {
+    visibleWhen: (scope, root) =>
+      getValue(
+        root,
+        "UK_CIF_2.Will_you_be_travelling_to_the_UK_with_someone_who_is_not_your_partner_spouse_or_dependant",
+      ) === YES,
+  },
+  "UK_CIF_2::Adults_travelling_with_you::Country_of_nationality_Co_Traveller": {
+    visibleWhen: (scope, root) =>
+      getValue(
+        root,
+        "UK_CIF_2.Will_you_be_travelling_to_the_UK_with_someone_who_is_not_your_partner_spouse_or_dependant",
+      ) === YES,
+  },
+  "UK_CIF_2::Adults_travelling_with_you::Relationship_to_you": {
+    visibleWhen: (scope, root) =>
+      getValue(
+        root,
+        "UK_CIF_2.Will_you_be_travelling_to_the_UK_with_someone_who_is_not_your_partner_spouse_or_dependant",
+      ) === YES,
+  },
+  "UK_CIF_2::Adults_travelling_with_you::Enter_their_relationship_to_you": {
+    visibleWhen: (scope, root) => getValue(root, "UK_CIF_2.Relationship_to_you") === "Other",
+  },
+  "UK_CIF_2::Accommodation_in_UK::Accommodation_in_UK": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Do_you_have_an_address_for_where_you_are_going_to_stay_in_the_UK") ===
+      YES,
+  },
+  "UK_CIF_2::Section1::Where_do_you_plan_to_stay_in_the_UK": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_2.Do_you_have_an_address_for_where_you_are_going_to_stay_in_the_UK") ===
+      NO,
+  },
+  "UK_CIF_3::Previous_travel_history::How_many_times_have_you_been_to_the_UK_in_the_past_10_years": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_3.Have_you_been_to_the_UK_in_the_past_10_years") === YES,
+  },
+  "UK_CIF_3::Your_most_recent_time_in_the_UK::Your_most_recent_time_in_the_UK": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_3.Have_you_been_to_the_UK_in_the_past_10_years") === YES,
+  },
+  "UK_CIF_3::Section2::Which_country_did_you_visit_most_recently": {
+    visibleWhen: (scope, root) =>
+      getValue(
+        root,
+        "UK_CIF_3.How_many_times_have_you_visited_Australia_Canada_New_Zealand_USA_Switzerland_or_the_European_Econo",
+      ) !== "Zero",
+  },
+  "UK_CIF_3::Section2::What_was_the_reason_for_your_visit": {
+    visibleWhen: (scope, root) =>
+      getValue(
+        root,
+        "UK_CIF_3.How_many_times_have_you_visited_Australia_Canada_New_Zealand_USA_Switzerland_or_the_European_Econo",
+      ) !== "Zero",
+  },
+  "UK_CIF_3::Section2::Date_of_your_most_recent_visit": {
+    visibleWhen: (scope, root) =>
+      getValue(
+        root,
+        "UK_CIF_3.How_many_times_have_you_visited_Australia_Canada_New_Zealand_USA_Switzerland_or_the_European_Econo",
+      ) !== "Zero",
+  },
+  "UK_CIF_3::Section2::End_date_of_your_most_recent_visit": {
+    visibleWhen: (scope, root) =>
+      getValue(
+        root,
+        "UK_CIF_3.How_many_times_have_you_visited_Australia_Canada_New_Zealand_USA_Switzerland_or_the_European_Econo",
+      ) !== "Zero",
+  },
+  "UK_CIF_3::Section2::Which_second_country_did_you_visit_recently": {
+    visibleWhen: (scope, root) => {
+      const value = getValue(
+        root,
+        "UK_CIF_3.How_many_times_have_you_visited_Australia_Canada_New_Zealand_USA_Switzerland_or_the_European_Econo",
+      );
+      return value === "2 to 5 times" || value === "6 or more times";
+    },
+  },
+  "UK_CIF_3::Section2::Date_of_your_second_recent_visit": {
+    visibleWhen: (scope, root) => {
+      const value = getValue(
+        root,
+        "UK_CIF_3.How_many_times_have_you_visited_Australia_Canada_New_Zealand_USA_Switzerland_or_the_European_Econo",
+      );
+      return value === "2 to 5 times" || value === "6 or more times";
+    },
+  },
+  "UK_CIF_3::Section2::End_date_of_your_second_recent_visit": {
+    visibleWhen: (scope, root) => {
+      const value = getValue(
+        root,
+        "UK_CIF_3.How_many_times_have_you_visited_Australia_Canada_New_Zealand_USA_Switzerland_or_the_European_Econo",
+      );
+      return value === "2 to 5 times" || value === "6 or more times";
+    },
+  },
+  "UK_CIF_3::World_travel_history::World_travel_history": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_3.Have_you_been_to_any_other_countries_in_the_past_10_years") === YES,
+  },
+  "UK_CIF_3::Details_of_an_immigration_problem::Details_of_an_immigration_problem": {
+    visibleWhen: (scope, root) => getValue(root, "UK_CIF_3.Above_the_Immigration_history") === YES,
+  },
+  "UK_CIF_3::History_Breach_of_UK_immigration_law::History_Breach_of_UK_immigration_law": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_3.Above_the_Breach_of_UK_immigration_law") === YES,
+  },
+  "UK_CIF_3::Medical_treatment_in_UK_Main_applicant::Medical_treatment_in_UK_Main_applicant": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_3.Have_you_ever_been_given_medical_treatment_in_the_UK") === YES,
+  },
+  "UK_CIF_3::Section::Were_you_told_that_you_had_to_pay_the_hospital_clinic_or_doctor_s_surgery_for_your_medical_treatment":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(root, "UK_CIF_3.Have_you_ever_been_given_medical_treatment_in_the_UK") === YES,
+    },
+  "UK_CIF_3::Section::Have_you_paid_the_full_amount": {
+    visibleWhen: (scope, root) =>
+      getValue(
+        root,
+        "UK_CIF_3.Were_you_told_that_you_had_to_pay_the_hospital_clinic_or_doctor_s_surgery_for_your_medical_treatment",
+      ) === YES,
+  },
+  "UK_CIF_3::Section1::What_is_your_National_Insurance_number": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_3.Do_you_have_a_UK_National_Insurance_number") === YES,
+  },
+  "UK_CIF_3::Section1::Enter_your_licence_number_if_you_know_it": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_3.Do_you_have_a_UK_driving_licence") === YES,
+  },
+  "UK_CIF_3::Public_funds_Main_applicant::Public_funds_Main_applicant": {
+    visibleWhen: (scope, root) =>
+      getValue(root, "UK_CIF_3.Have_you_received_any_public_funds_money_in_the_UK") === YES,
+  },
+  "UK_CIF_3::Convictions_and_other_penalties::Convictions_and_other_penalties": {
+    visibleWhen: (scope, root) =>
+      getValue(
+        root,
+        "UK_CIF_3.Have_you_ever_had_any_convictions_offences_cautions_penalties_or_court_judgments_including_under_U",
+      ) === YES,
+  },
+  "UK_CIF_3::Section5::Have_you_ever_worked_for_Armed_Forces_career": {
+    visibleWhen: (scope, root) =>
+      getValue(
+        root,
+        "UK_CIF_3.Have_you_ever_worked_for_Armed_Forces_Any_government_Intelligence_services_Security_organisations",
+      ) === YES,
+  },
+  "UK_CIF_3::Section5::Have_you_ever_worked_for_Armed_Forces_Armed_Forces_compulsory_national_or_military_service":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(
+          root,
+          "UK_CIF_3.Have_you_ever_worked_for_Armed_Forces_Any_government_Intelligence_services_Security_organisations",
+        ) === YES,
+    },
+  "UK_CIF_3::Section5::Have_you_ever_worked_for_Intelligence_services": {
+    visibleWhen: (scope, root) =>
+      getValue(
+        root,
+        "UK_CIF_3.Have_you_ever_worked_for_Armed_Forces_Any_government_Intelligence_services_Security_organisations",
+      ) === YES,
+  },
+  "UK_CIF_3::Section5::Have_you_ever_worked_for_Security_organisations_including_police_and_private_security_services":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(
+          root,
+          "UK_CIF_3.Have_you_ever_worked_for_Armed_Forces_Any_government_Intelligence_services_Security_organisations",
+        ) === YES,
+    },
+  "UK_CIF_3::Section5::Have_you_ever_worked_for_Media_organisations": {
+    visibleWhen: (scope, root) =>
+      getValue(
+        root,
+        "UK_CIF_3.Have_you_ever_worked_for_Armed_Forces_Any_government_Intelligence_services_Security_organisations",
+      ) === YES,
+  },
+  "UK_CIF_3::Section5::Have_you_ever_worked_for_Judiciary_including_work_as_a_judge_or_magistrate":
+    {
+      visibleWhen: (scope, root) =>
+        getValue(
+          root,
+          "UK_CIF_3.Have_you_ever_worked_for_Armed_Forces_Any_government_Intelligence_services_Security_organisations",
+        ) === YES,
+    },
+};
+
+function getFieldOverride(formName, sectionLinkName, fieldLinkName) {
+  return FIELD_OVERRIDES[`${formName}::${sectionLinkName}::${fieldLinkName}`] ?? {};
+}
+
+function buildFieldConfig(formName, sectionLinkName, field, options = {}) {
+  const override = getFieldOverride(formName, sectionLinkName, field.link_name);
+  const choiceValues = normalizeChoices(field);
+  const isCountryField =
+    field.choices === "See shared country_list" ||
+    ((field.type === "Dropdown" || field.type === 12) &&
+      field.display_name.toLowerCase().includes("country") &&
+      choiceValues.length >= 100);
+  const type = isCountryField ? "country" : mapFieldType(field.type);
+  const config = {
+    type,
+    sourceForm: formName,
+    sourceSection: sectionLinkName,
+    displayName: field.display_name,
+    linkName: field.link_name,
+    name: options.itemContext ? field.link_name : getFieldPath(formName, field.link_name),
+    mandatory: field.mandatory ?? false,
+    required: override.required ?? field.mandatory ?? false,
+    visibleWhen: override.visibleWhen,
+    html: field.text,
+    description: field.description?.value,
+  };
+
+  if (type === "select" || type === "radio" || type === "checkbox" || type === "country") {
+    config.options = choiceValues;
+  }
+
+  if (type === "name") {
+    config.subfields =
+      field.subfields?.map((subfield) =>
+        typeof subfield === "string"
+          ? {
+              is_hidden: false,
+              column_name:
+                subfield === "First Name/Surname/Family Name" ? "first_name" : "last_name",
+              display_name: subfield,
+              link_name:
+                subfield === "First Name/Surname/Family Name" ? "first_name" : "last_name",
+            }
+          : subfield,
+      ) ?? DEFAULT_NAME_SUBFIELDS;
+    config.requiredKeys = config.subfields
+      .filter((subfield) => !subfield.is_hidden)
+      .map((subfield) => subfield.link_name);
+  }
+
+  if (type === "address") {
+    config.subfields = field.subfields ?? DEFAULT_ADDRESS_SUBFIELDS;
+    config.requiredKeys = config.subfields
+      .filter((subfield) => !subfield.is_hidden)
+      .map((subfield) => subfield.link_name);
+  }
+
+  return config;
+}
+
+function buildArrayField(formName, section) {
+  return {
+    type: "array",
+    sourceForm: formName,
+    sourceSection: section.link_name,
+    displayName: section.display_name,
+    linkName: section.link_name,
+    name: getSectionPath(formName, section.link_name),
+    required: false,
+    visibleWhen:
+      getFieldOverride(formName, section.link_name, section.link_name).visibleWhen ?? undefined,
+    itemFields: (section.fields ?? []).map((field) =>
+      buildFieldConfig(formName, section.link_name, field, { itemContext: true }),
+    ),
+  };
+}
+
+function buildSectionCard(formName, sectionLinkName, options = {}) {
+  const section = getSection(formName, sectionLinkName);
+  const fields = section?.fields ?? [];
+  const filteredFields = options.include
+    ? fields.filter((field) => options.include.includes(field.link_name))
+    : fields.filter((field) => !(options.exclude ?? []).includes(field.link_name));
+
+  return {
+    title: options.title ?? section.display_name,
+    sourceForm: formName,
+    sourceSection: sectionLinkName,
+    fields:
+      section.type === 21 || section.type === "Subform"
+        ? [buildArrayField(formName, section)]
+        : filteredFields.map((field) => buildFieldConfig(formName, sectionLinkName, field)),
+  };
+}
+
+function buildGroupedSection({ key, index, label, route, title, sections }) {
+  return { key, index, label, route, title, sections };
+}
+
 export const WIZARD_STEPS = [
-  {
+  buildGroupedSection({
     index: 1,
     key: "identity",
     label: "Identity",
     route: "/step-1",
-    title: "Step 1 — Identity & Personal Details",
+    title: "Identity & Personal Details",
     sections: [
-      {
-        title: "Identity & Personal Details",
-        fields: [
-          nameField("passportName", "Full name as in passport", true),
-          {
-            type: "radio",
-            name: "otherNameKnown",
-            label: "Ever known by another name?",
-            options: [YES, NO],
-            required: true,
-          },
-          {
-            ...nameField("otherName", "Other name"),
-            visibleWhen: (values) => values.otherNameKnown === YES,
-            required: (values) => values.otherNameKnown === YES,
-          },
-          {
-            type: "select",
-            name: "gender",
-            label: "Gender",
-            options: ["Male", "Female"],
-            required: true,
-          },
-          {
-            type: "select",
-            name: "relationshipStatus",
-            label: "Relationship status",
-            options: [
-              "Single",
-              "Married or civil partner",
-              "Unmarried partner",
-              "Divorced or partnership dissolved",
-              "Separated",
-              "Widowed or a surviving civil partner",
-            ],
-            required: true,
-          },
-          dateField("dateOfBirth", "Date of Birth", true),
-          textField("placeOfBirth", "Place of Birth", true),
-          countryField("countryOfBirth", "Country of Birth", true),
-          countryField("countryOfNationality", "Country of Nationality", true),
-          {
-            type: "radio",
-            name: "hasOtherNationality",
-            label: "Do you hold or have ever held any other nationality?",
-            options: [YES, NO],
-            required: true,
-          },
-          {
-            ...countryField("otherNationality.country", "Country of other nationality"),
-            visibleWhen: (values) => values.hasOtherNationality === YES,
-            required: (values) => values.hasOtherNationality === YES,
-          },
-          {
-            ...dateField("otherNationality.sinceDate", "Date acquired"),
-            visibleWhen: (values) => values.hasOtherNationality === YES,
-            required: (values) => values.hasOtherNationality === YES,
-          },
-          {
-            type: "radio",
-            name: "otherNationality.stillHold",
-            label: "Do you still hold this nationality?",
-            options: [YES, NO],
-            visibleWhen: (values) => values.hasOtherNationality === YES,
-            required: (values) => values.hasOtherNationality === YES,
-          },
-          {
-            ...dateField("otherNationality.untilDate", "Till when did you hold it?"),
-            visibleWhen: (values) =>
-              values.hasOtherNationality === YES && values.otherNationality?.stillHold === NO,
-            required: (values) =>
-              values.hasOtherNationality === YES && values.otherNationality?.stillHold === NO,
-          },
-          {
-            type: "radio",
-            name: "otherNationality.hasPassport",
-            label: "Can you provide a valid passport for this nationality?",
-            options: [YES, NO],
-            visibleWhen: (values) => values.hasOtherNationality === YES,
-            required: (values) => values.hasOtherNationality === YES,
-          },
-          {
-            type: "text",
-            name: "otherNationality.passportNumber",
-            label: "Passport number",
-            visibleWhen: (values) =>
-              values.hasOtherNationality === YES && values.otherNationality?.hasPassport === YES,
-            required: (values) =>
-              values.hasOtherNationality === YES && values.otherNationality?.hasPassport === YES,
-          },
-          {
-            type: "text",
-            name: "otherNationality.issuingAuthority",
-            label: "Issuing authority",
-            visibleWhen: (values) =>
-              values.hasOtherNationality === YES && values.otherNationality?.hasPassport === YES,
-            required: (values) =>
-              values.hasOtherNationality === YES && values.otherNationality?.hasPassport === YES,
-          },
-          {
-            ...dateField("otherNationality.issueDate", "Issue date"),
-            visibleWhen: (values) =>
-              values.hasOtherNationality === YES && values.otherNationality?.hasPassport === YES,
-            required: (values) =>
-              values.hasOtherNationality === YES && values.otherNationality?.hasPassport === YES,
-          },
-          {
-            ...dateField("otherNationality.expiryDate", "Expiry date"),
-            visibleWhen: (values) =>
-              values.hasOtherNationality === YES && values.otherNationality?.hasPassport === YES,
-            required: (values) =>
-              values.hasOtherNationality === YES && values.otherNationality?.hasPassport === YES,
-          },
+      buildSectionCard("UK_CIF_1", "Applicant_s_personal_information", {
+        include: [
+          "Your_name_as_printed_in_your_passport",
+          "Are_you_now_or_have_you_ever_been_known_by_another_name",
+          "Your_other_name",
+          "Gender",
+          "What_is_your_relationship_status",
+          "Date_of_Birth",
+          "Place_of_Birth",
+          "Country_of_Birth",
+          "Country_of_Nationality",
         ],
-      },
+      }),
+      buildSectionCard(
+        "UK_CIF_1",
+        "Do_you_currently_hold_or_have_you_ever_held_any_other_nationality_or_citizenship",
+      ),
     ],
-  },
-  {
+  }),
+  buildGroupedSection({
     index: 2,
     key: "contact",
     label: "Contact",
     route: "/step-2",
-    title: "Step 2 — Contact & Address",
+    title: "Contact & Address",
     sections: [
-      {
-        title: "Contact & Address",
-        fields: [
-          { type: "email", name: "emailAddress", label: "Email address", required: true },
-          {
-            type: "radio",
-            name: "emailBelongsTo",
-            label: "Who does this email belong to?",
-            options: ["You", "Someone else"],
-            required: true,
-          },
-          {
-            type: "radio",
-            name: "hasOwnEmail",
-            label: "Do you have your own email address?",
-            options: [YES, NO],
-            required: (values) => values.emailBelongsTo === "Someone else",
-            visibleWhen: (values) => values.emailBelongsTo === "Someone else",
-          },
-          {
-            type: "email",
-            name: "ownEmail",
-            label: "Provide your own email address",
-            required: (values) => values.emailBelongsTo === "Someone else" && values.hasOwnEmail === YES,
-            visibleWhen: (values) => values.emailBelongsTo === "Someone else" && values.hasOwnEmail === YES,
-          },
-          phoneField("telephoneNumber", "Telephone number", true),
-          {
-            type: "checkbox",
-            name: "phoneUsage",
-            label: "Where do you use this number?",
-            options: ["For use whilst in the UK", "For use whilst out of the UK"],
-            required: true,
-          },
-          {
-            type: "checkbox",
-            name: "phoneType",
-            label: "Is this home, mobile or work?",
-            options: ["Home telephone number", "Business telephone number", "Mobile telephone number"],
-            required: true,
-          },
-          {
-            type: "radio",
-            name: "telephoneContactPermission",
-            label: "Can you be contacted by telephone?",
-            options: [
-              "I can be contacted by call and SMS",
-              "I can only be contacted by call",
-              "I can only be contacted by SMS",
-              "I cannot be contacted by call or SMS",
-            ],
-            required: true,
-          },
-          addressField("currentResidenceAddress", "Current residence address", true),
-          durationField("addressDuration", "How long have you lived at this address?", true),
-          {
-            type: "radio",
-            name: "homeOwnership",
-            label: "Ownership status of home",
-            options: ["I own it", "I rent it", "Other"],
-            required: true,
-          },
-          {
-            type: "textarea",
-            name: "livingSituationDetails",
-            label: "Give more details about your living situation",
-            required: (values) => values.homeOwnership === "Other",
-            visibleWhen: (values) => values.homeOwnership === "Other",
-          },
-          {
-            type: "radio",
-            name: "isCorrespondenceSame",
-            label: "Is this your correspondence address?",
-            options: [YES, NO],
-            required: true,
-          },
-          {
-            ...addressField("correspondenceAddress", "Correspondence address"),
-            visibleWhen: (values) => values.isCorrespondenceSame === NO,
-            required: (values) => values.isCorrespondenceSame === NO,
-          },
+      buildSectionCard("UK_CIF_1", "Contact_details_Personal_Information"),
+      buildSectionCard("UK_CIF_1", "Applicant_s_personal_information", {
+        include: [
+          "Your_current_residence_address",
+          "How_long_have_you_lived_at_this_address",
+          "TimeValue",
+          "What_is_the_ownership_status_of_your_home",
+          "Give_more_details_about_your_living_situation_such_as_who_you_live_with_and_who_owns_the_property",
+          "Is_this_address_also_your_correspondence_address",
+          "Correspondence_Address",
         ],
-      },
+        title: "Address details",
+      }),
     ],
-  },
-  {
+  }),
+  buildGroupedSection({
     index: 3,
     key: "passport",
     label: "Documents",
     route: "/step-3",
-    title: "Step 3 — Passport & Travel Documents",
+    title: "Passport & Travel Documents",
     sections: [
-      {
-        title: "Passport & Travel Documents",
-        fields: [
-          textField("passport.number", "Passport number or travel document reference number", true),
-          textField("passport.issuingAuthority", "Issuing authority", true),
-          dateField("passport.issueDate", "Passport issue date", true),
-          dateField("passport.expiryDate", "Passport expiry date", true),
-          {
-            type: "radio",
-            name: "issuedUkVisaPastTenYears",
-            label: "Have you been issued a UK visa in the past 10 years?",
-            options: [YES, NO],
-          },
-          {
-            ...dateField("ukVisaIssueDate", "Date of issue"),
-            visibleWhen: (values) => values.issuedUkVisaPastTenYears === YES,
-            required: (values) => values.issuedUkVisaPastTenYears === YES,
-          },
-          {
-            type: "radio",
-            name: "appliedLeaveToRemain",
-            label: "Have you applied for leave to remain in the UK in the past 10 years?",
-            options: [YES, NO],
-          },
-          {
-            ...dateField("leaveToRemainDate", "Date of application"),
-            visibleWhen: (values) => values.appliedLeaveToRemain === YES,
-            required: (values) => values.appliedLeaveToRemain === YES,
-          },
-          {
-            type: "radio",
-            name: "leaveToRemainResult",
-            label: "Result",
-            options: ["Approved", "Refused"],
-            visibleWhen: (values) => values.appliedLeaveToRemain === YES,
-            required: (values) => values.appliedLeaveToRemain === YES,
-          },
+      buildSectionCard("UK_CIF_1", "Applicant_s_passport_details"),
+      buildSectionCard("UK_CIF_3", "Section2", {
+        include: [
+          "Have_you_been_issued_with_a_UK_visa_in_the_past_10_years",
+          "Date_of_visa_issue",
+          "Have_you_applied_for_leave_to_remain_in_the_UK_in_the_past_10_years",
+          "Date_of_application",
+          "What_was_the_result_of_your_application",
         ],
-      },
+        title: "UK visa history",
+      }),
     ],
-  },
-  {
+  }),
+  buildGroupedSection({
     index: 4,
     key: "financials",
     label: "Financials",
     route: "/step-4",
-    title: "Step 4 — Employment, Income & Financials",
+    title: "Employment, Income & Financials",
     sections: [
-      {
-        title: "Employment & Financials",
-        fields: [
-          {
-            type: "checkbox",
-            name: "employmentStatus",
-            label: "Employment status",
-            options: ["Employed", "Self-Employed", "A Student", "Retired", "Unemployed"],
-            required: true,
-          },
-          {
-            ...textField("employed.employerName", "Employer name"),
-            visibleWhen: (values) => values.employmentStatus?.includes("Employed"),
-            required: (values) => values.employmentStatus?.includes("Employed"),
-          },
-          {
-            ...addressField("employed.employerAddress", "Employer address"),
-            visibleWhen: (values) => values.employmentStatus?.includes("Employed"),
-            required: (values) => values.employmentStatus?.includes("Employed"),
-          },
-          {
-            ...phoneField("employed.employerTelephone", "Employer telephone"),
-            visibleWhen: (values) => values.employmentStatus?.includes("Employed"),
-            required: (values) => values.employmentStatus?.includes("Employed"),
-          },
-          {
-            ...dateField("employed.startDate", "Date you started working"),
-            visibleWhen: (values) => values.employmentStatus?.includes("Employed"),
-            required: (values) => values.employmentStatus?.includes("Employed"),
-          },
-          {
-            ...textField("employed.jobTitle", "Job title"),
-            visibleWhen: (values) => values.employmentStatus?.includes("Employed"),
-            required: (values) => values.employmentStatus?.includes("Employed"),
-          },
-          {
-            ...currencyAmountField("employed.monthlySalary", "Monthly salary"),
-            visibleWhen: (values) => values.employmentStatus?.includes("Employed"),
-            required: (values) => values.employmentStatus?.includes("Employed"),
-          },
-          {
-            ...textField("employed.jobDescription", "Job description"),
-            visibleWhen: (values) => values.employmentStatus?.includes("Employed"),
-            required: (values) => values.employmentStatus?.includes("Employed"),
-          },
-          {
-            ...textField("selfEmployed.job", "Job type"),
-            visibleWhen: (values) => values.employmentStatus?.includes("Self-Employed"),
-            required: (values) => values.employmentStatus?.includes("Self-Employed"),
-          },
-          {
-            ...currencyAmountField("selfEmployed.annualIncome", "Annual income"),
-            visibleWhen: (values) => values.employmentStatus?.includes("Self-Employed"),
-            required: (values) => values.employmentStatus?.includes("Self-Employed"),
-          },
-          {
-            type: "radio",
-            name: "hasSavingsOrOtherIncome",
-            label: "Do you have another income or savings?",
-            options: [YES, NO],
-            required: true,
-          },
-          {
-            type: "checkbox",
-            name: "savingsIncomeTypes",
-            label: "Type",
-            options: ["Other regular additional income", "Savings"],
-            visibleWhen: (values) => values.hasSavingsOrOtherIncome === YES,
-            required: (values) => values.hasSavingsOrOtherIncome === YES,
-          },
-          {
-            type: "checkbox",
-            name: "additionalIncomeKinds",
-            label: "Kind of additional income",
-            options: ["Allowance or regular money from family", "Pension", "Investments", "Another income"],
-            visibleWhen: (values) => values.savingsIncomeTypes?.includes("Other regular additional income"),
-            required: (values) => values.savingsIncomeTypes?.includes("Other regular additional income"),
-          },
-          {
-            ...currencyAmountField("additionalIncome", "Annual additional income"),
-            visibleWhen: (values) => values.savingsIncomeTypes?.includes("Other regular additional income"),
-            required: (values) => values.savingsIncomeTypes?.includes("Other regular additional income"),
-          },
-          {
-            type: "number",
-            name: "savingsAmount",
-            label: "Savings amount in GBP",
-            visibleWhen: (values) => values.savingsIncomeTypes?.includes("Savings"),
-            required: (values) => values.savingsIncomeTypes?.includes("Savings"),
-          },
-          currencyAmountField("visitSpend", "How much are you planning to spend on your visit?", true),
-          currencyAmountField("monthlySpend", "Total amount you spend each month?", true),
-          {
-            type: "radio",
-            name: "hasSponsor",
-            label: "Will anyone be paying towards the cost of your visit?",
-            options: [YES, NO],
-          },
-          ...sponsorFields("sponsor1").map((field) => ({
-            ...field,
-            visibleWhen: (values) => values.hasSponsor === YES,
-            required: (values) => values.hasSponsor === YES,
-          })),
-          {
-            type: "radio",
-            name: "hasSecondSponsor",
-            label: "Will a 2nd person also be paying?",
-            options: [YES, NO],
-            visibleWhen: (values) => values.hasSponsor === YES,
-            required: (values) => values.hasSponsor === YES,
-          },
-          ...sponsorFields("sponsor2", " (2nd person)").map((field) => ({
-            ...field,
-            visibleWhen: (values) => values.hasSecondSponsor === YES,
-            required: (values) => values.hasSecondSponsor === YES,
-          })),
+      buildSectionCard("UK_CIF_1", "Employment_details"),
+      buildSectionCard("UK_CIF_1", "Applicant_s_self_employment_details"),
+      buildSectionCard("UK_CIF_1", "Income_and_savings"),
+      buildSectionCard("UK_CIF_1", "About_your_cost_of_visit_and_expenses"),
+      buildSectionCard("UK_CIF_1", "Visit_details", {
+        include: [
+          "Will_anyone_be_paying_towards_the_cost_of_your_visit",
+          "Who_is_paying_towards_the_cost_of_your_visit",
+          "Name_of_the_person_entity_who_is_paying_cost_for_your_visit",
+          "Address_of_the_person_entity_who_is_paying_cost_for_your_visit",
+          "How_much_money_will_they_be_paying_towards_your_visit",
+          "Amount_they_pay_for_your_visit",
+          "Why_are_they_helping_to_pay_for_your_visit",
+          "Will_anyone_other_be_paying_towards_the_cost_of_your_visit_2nd_Person",
+          "Who_is_paying_towards_the_cost_of_your_visit_2nd_Person",
+          "Name_of_the_person_entity_who_is_paying_cost_for_your_visit1",
+          "Amount_the_second_person_will_pay_for_your_visit",
+          "Why_are_they_helping_to_pay_for_your_visit_2nd_Person",
         ],
-      },
+        title: "Sponsors",
+      }),
     ],
-  },
-  {
+  }),
+  buildGroupedSection({
     index: 5,
     key: "visitPlans",
     label: "Visit Plans",
     route: "/step-5",
-    title: "Step 5 — Visit Purpose & UK Plans",
+    title: "Visit Purpose & UK Plans",
     sections: [
-      {
-        title: "Visit Purpose & UK Plans",
-        fields: [
-          dateField("ukArrivalDate", "Date you plan to arrive in the UK", true),
-          dateField("ukLeaveDate", "Date you plan to leave the UK", true),
-          {
-            type: "radio",
-            name: "preferredLanguage",
-            label: "Preferred language for UK officials",
-            options: ["English", "Other"],
-            required: true,
-          },
-          {
-            type: "text",
-            name: "preferredLanguageOther",
-            label: "Specify language",
-            visibleWhen: (values) => values.preferredLanguage === "Other",
-            required: (values) => values.preferredLanguage === "Other",
-          },
-          {
-            type: "select",
-            name: "visitPurpose",
-            label: "Main reason for visit",
-            options: [
-              "Tourism (including visiting family and friends)",
-              "Business (including sports and entertainment)",
-              "Transit through the UK",
-              "Academic visit",
-              "Marriage or civil partnership",
-              "Private medical treatment or organ donation",
-              "Short-term study (up to 6 months)",
-              "Other",
-            ],
-            required: true,
-          },
-          {
-            type: "radio",
-            name: "tourismReason",
-            label: "Tourism sub-reason",
-            options: ["Tourist", "Visiting family", "Visiting friends"],
-            visibleWhen: (values) =>
-              values.visitPurpose === "Tourism (including visiting family and friends)",
-            required: (values) =>
-              values.visitPurpose === "Tourism (including visiting family and friends)",
-          },
-          {
-            type: "select",
-            name: "businessReason",
-            label: "Business sub-reason",
-            options: [
-              "Attend business meetings",
-              "Research or fact finding",
-              "Business-related training",
-              "Attend lectures",
-              "Perform at an entertainment event",
-              "Perform at a sporting event",
-              "Religious activities",
-              "Secure funding to start, take over, join or run a business",
-              "Clinical attachments or dental observer posts",
-              "Permitted Paid Engagement",
-              "Other",
-            ],
-            visibleWhen: (values) => values.visitPurpose === "Business (including sports and entertainment)",
-            required: (values) => values.visitPurpose === "Business (including sports and entertainment)",
-          },
-          {
-            type: "text",
-            name: "businessActivity",
-            label: "What business will you be doing in the UK?",
-            visibleWhen: (values) => values.visitPurpose === "Business (including sports and entertainment)",
-          },
-          {
-            type: "select",
-            name: "ppeForm",
-            label: "Permitted Paid Engagement form",
-            options: [
-              "Be a student examiner or assessor",
-              "Take part in selection panels as an academic",
-              "Give lectures at a higher level education institution",
-              "Examine UK-based pilots",
-              "Provide advocacy in a particular area of law",
-              "Take part in arts, entertainment or sporting activities, including broadcasting",
-              "Take part in fashion modelling assignments",
-              "Speak at a conference or seminar",
-            ],
-            visibleWhen: (values) => values.businessReason === "Permitted Paid Engagement",
-          },
-          {
-            type: "text",
-            name: "businessPaidBy",
-            label: "Who will pay you?",
-            visibleWhen: (values) => values.businessReason === "Permitted Paid Engagement",
-          },
-          {
-            type: "radio",
-            name: "transitReason",
-            label: "Transit reason",
-            options: [
-              "Go through UK border control and leave within 48 hours",
-              "Change flights within 24 hours without going through border control",
-              "Start work on a ship or aircraft",
-            ],
-            visibleWhen: (values) => values.visitPurpose === "Transit through the UK",
-            required: (values) => values.visitPurpose === "Transit through the UK",
-          },
-          {
-            type: "text",
-            name: "transitArrivalPoint",
-            label: "Where will you arrive in the UK?",
-            visibleWhen: (values) => values.visitPurpose === "Transit through the UK",
-          },
-          {
-            type: "text",
-            name: "transitArrivalService",
-            label: "Flight/train/ship arriving on",
-            visibleWhen: (values) => values.visitPurpose === "Transit through the UK",
-          },
-          {
-            type: "text",
-            name: "transitDeparturePoint",
-            label: "Where will you depart from?",
-            visibleWhen: (values) => values.visitPurpose === "Transit through the UK",
-          },
-          {
-            type: "text",
-            name: "transitDepartureService",
-            label: "Flight/train/ship departing on",
-            visibleWhen: (values) => values.visitPurpose === "Transit through the UK",
-          },
-          {
-            ...countryField("transitDestinationCountry", "Destination country"),
-            visibleWhen: (values) => values.visitPurpose === "Transit through the UK",
-          },
-          {
-            type: "radio",
-            name: "transitDestinationReason",
-            label: "Why are you going to that country?",
-            options: ["Tourism", "Business", "Visit Family", "Returning to country of nationality", "Other"],
-            visibleWhen: (values) => values.visitPurpose === "Transit through the UK",
-          },
-          {
-            type: "radio",
-            name: "hasDestinationVisa",
-            label: "Do you have a valid visa/permit for the destination country?",
-            options: [YES, NO],
-            visibleWhen: (values) => values.visitPurpose === "Transit through the UK",
-          },
-          {
-            type: "text",
-            name: "destinationVisaReference",
-            label: "Reference number",
-            visibleWhen: (values) => values.hasDestinationVisa === YES,
-          },
-          {
-            ...dateField("destinationVisaIssueDate", "Date of issue"),
-            visibleWhen: (values) => values.hasDestinationVisa === YES,
-          },
-          {
-            type: "text",
-            name: "destinationVisaIssuePlace",
-            label: "Where issued",
-            visibleWhen: (values) => values.hasDestinationVisa === YES,
-          },
-          {
-            type: "radio",
-            name: "returnThroughUk",
-            label: "Will you be travelling back through UK after visiting another country?",
-            options: [YES, NO],
-            visibleWhen: (values) => values.visitPurpose === "Transit through the UK",
-          },
-          {
-            type: "text",
-            name: "returnUkArrivalPoint",
-            label: "Return trip UK arrival point",
-            visibleWhen: (values) => values.returnThroughUk === YES,
-          },
-          {
-            type: "text",
-            name: "returnUkArrivalService",
-            label: "Return trip flight/service in",
-            visibleWhen: (values) => values.returnThroughUk === YES,
-          },
-          {
-            type: "text",
-            name: "returnUkDeparturePoint",
-            label: "Return trip UK departure point",
-            visibleWhen: (values) => values.returnThroughUk === YES,
-          },
-          {
-            type: "text",
-            name: "returnUkDepartureService",
-            label: "Return trip flight/service out",
-            visibleWhen: (values) => values.returnThroughUk === YES,
-          },
-          {
-            type: "text",
-            name: "shipWork.organisation",
-            label: "Organisation/agent arranging trip",
-            visibleWhen: (values) => values.transitReason === "Start work on a ship or aircraft",
-          },
-          {
-            ...dateField("shipWork.departureDate", "Expected UK departure date"),
-            visibleWhen: (values) => values.transitReason === "Start work on a ship or aircraft",
-          },
-          {
-            type: "text",
-            name: "shipWork.departurePoint",
-            label: "Departure point",
-            visibleWhen: (values) => values.transitReason === "Start work on a ship or aircraft",
-          },
-          {
-            type: "text",
-            name: "shipWork.vehicleName",
-            label: "Flight/ship name",
-            visibleWhen: (values) => values.transitReason === "Start work on a ship or aircraft",
-          },
-          {
-            type: "text",
-            name: "shipWork.workType",
-            label: "Type of work on aircraft/ship",
-            visibleWhen: (values) => values.transitReason === "Start work on a ship or aircraft",
-          },
-          {
-            type: "radio",
-            name: "academicReason",
-            label: "Academic visit reason",
-            options: [
-              "Research",
-              "Teaching",
-              "Clinical Practice",
-              "Formal Exchange",
-              "Collaborate on international project",
-              "Dependant of academic visitor",
-            ],
-            visibleWhen: (values) => values.visitPurpose === "Academic visit",
-          },
-          {
-            type: "radio",
-            name: "studyDuration",
-            label: "Academic duration",
-            options: ["Up to and including 6 months", "Over 6 months"],
-            visibleWhen: (values) => values.visitPurpose === "Academic visit",
-          },
-          textField("academicField", "Field of academic expertise"),
-          {
-            type: "radio",
-            name: "worksAtInstitutionOverseas",
-            label: "Currently working at academic institution overseas?",
-            options: [YES, NO],
-            visibleWhen: (values) => values.visitPurpose === "Academic visit",
-          },
-          {
-            ...textField("academicInstitutionName", "Institution name"),
-            visibleWhen: (values) => values.worksAtInstitutionOverseas === YES,
-          },
-          {
-            ...addressField("academicInstitutionAddress", "Institution address"),
-            visibleWhen: (values) => values.worksAtInstitutionOverseas === YES,
-          },
-          {
-            type: "textarea",
-            name: "academicQualifications",
-            label: "Professional qualifications/experience",
-            visibleWhen: (values) => values.visitPurpose === "Academic visit",
-          },
-          {
-            type: "textarea",
-            name: "academicBenefits",
-            label: "Benefits from this trip",
-            visibleWhen: (values) => values.visitPurpose === "Academic visit",
-          },
-          {
-            ...nameField("futureSpouse", "Future spouse name"),
-            visibleWhen: (values) => values.visitPurpose === "Marriage or civil partnership",
-          },
-          {
-            type: "number",
-            name: "futureSpousePassportNumber",
-            label: "Future spouse passport number",
-            visibleWhen: (values) => values.visitPurpose === "Marriage or civil partnership",
-          },
-          {
-            ...countryField("futureSpouseNationality", "Future spouse nationality"),
-            visibleWhen: (values) => values.visitPurpose === "Marriage or civil partnership",
-          },
-          {
-            ...dateField("weddingDate", "Date of wedding/civil ceremony"),
-            visibleWhen: (values) => values.visitPurpose === "Marriage or civil partnership",
-          },
-          {
-            ...addressField("weddingVenueAddress", "Venue address"),
-            visibleWhen: (values) => values.visitPurpose === "Marriage or civil partnership",
-          },
-          {
-            type: "radio",
-            name: "gaveRegisterNotice",
-            label: "Given notice at a Register Office?",
-            options: [YES, NO],
-            visibleWhen: (values) => values.visitPurpose === "Marriage or civil partnership",
-          },
-          {
-            type: "textarea",
-            name: "ukMarriageActivities",
-            label: "Activities planned in UK",
-            visibleWhen: (values) => values.visitPurpose === "Marriage or civil partnership",
-          },
-          {
-            type: "radio",
-            name: "previousMarriage",
-            label: "Previously married or in civil partnership?",
-            options: [YES, NO],
-            visibleWhen: (values) => values.visitPurpose === "Marriage or civil partnership",
-          },
-          {
-            ...textField("medicalHospitalName", "Hospital/clinic name"),
-            visibleWhen: (values) => values.visitPurpose === "Private medical treatment or organ donation",
-          },
-          {
-            ...addressField("medicalHospitalAddress", "Hospital/clinic address"),
-            visibleWhen: (values) => values.visitPurpose === "Private medical treatment or organ donation",
-          },
-          {
-            ...phoneField("medicalHospitalPhone", "Hospital/clinic telephone"),
-            visibleWhen: (values) => values.visitPurpose === "Private medical treatment or organ donation",
-          },
-          {
-            type: "radio",
-            name: "organDonation",
-            label: "Does it involve organ donation?",
-            options: [YES, NO],
-            visibleWhen: (values) => values.visitPurpose === "Private medical treatment or organ donation",
-          },
-          {
-            type: "text",
-            name: "organRecipientName",
-            label: "Recipient name",
-            visibleWhen: (values) => values.organDonation === YES,
-          },
-          {
-            type: "text",
-            name: "organRecipientVisaType",
-            label: "Recipient visa type",
-            visibleWhen: (values) => values.organDonation === YES,
-          },
-          {
-            type: "text",
-            name: "organRecipientRelationship",
-            label: "Relationship to you",
-            visibleWhen: (values) => values.organDonation === YES,
-          },
-          {
-            ...currencyAmountField("organDonationPayment", "Payment for donation"),
-            visibleWhen: (values) => values.organDonation === YES,
-          },
-          {
-            type: "textarea",
-            name: "treatmentDetails",
-            label: "Treatment details",
-            visibleWhen: (values) => values.visitPurpose === "Private medical treatment or organ donation",
-          },
-          {
-            ...dateField("treatmentStartDate", "Treatment start date"),
-            visibleWhen: (values) => values.visitPurpose === "Private medical treatment or organ donation",
-          },
-          {
-            ...dateField("treatmentEndDate", "Treatment end date"),
-            visibleWhen: (values) => values.visitPurpose === "Private medical treatment or organ donation",
-          },
-          {
-            type: "radio",
-            name: "selfPaysTreatment",
-            label: "Will you pay yourself?",
-            options: [YES, NO],
-            visibleWhen: (values) => values.visitPurpose === "Private medical treatment or organ donation",
-          },
-          {
-            type: "radio",
-            name: "treatmentSponsorType",
-            label: "Who pays?",
-            options: ["My employer", "My government", "A charity", "Other"],
-            visibleWhen: (values) => values.selfPaysTreatment === NO,
-          },
-          {
-            type: "text",
-            name: "treatmentCharityName",
-            label: "Charity name",
-            visibleWhen: (values) => values.treatmentSponsorType === "A charity",
-          },
-          {
-            type: "text",
-            name: "treatmentCharityContact",
-            label: "Contact person",
-            visibleWhen: (values) => values.treatmentSponsorType === "A charity",
-          },
-          {
-            ...addressField("treatmentSponsorAddress", "Address"),
-            visibleWhen: (values) => values.selfPaysTreatment === NO,
-          },
-          {
-            ...phoneField("treatmentSponsorPhone", "Telephone"),
-            visibleWhen: (values) => values.selfPaysTreatment === NO,
-          },
-          {
-            type: "number",
-            name: "treatmentSponsorAmount",
-            label: "Amount (GBP)",
-            visibleWhen: (values) => values.selfPaysTreatment === NO,
-          },
-          {
-            type: "textarea",
-            name: "treatmentSponsorReason",
-            label: "Why they are helping",
-            visibleWhen: (values) => values.selfPaysTreatment === NO,
-          },
-          {
-            type: "radio",
-            name: "studyAccreditedCourse",
-            label: "Enrolled on accredited UK course?",
-            options: [YES, NO],
-            visibleWhen: (values) => values.visitPurpose === "Short-term study (up to 6 months)",
-          },
-          {
-            type: "radio",
-            name: "studyRecreationalCourse",
-            label: "Recreational course ≤30 days?",
-            options: [YES, NO],
-            visibleWhen: (values) => values.visitPurpose === "Short-term study (up to 6 months)",
-          },
-          textField("studyInstitutionName", "Institution name"),
-          textField("studyCourseName", "Course name"),
-          textField("studyQualification", "Qualification"),
-          dateField("studyCourseStartDate", "Course start date"),
-          dateField("studyCourseEndDate", "Course end date"),
-          {
-            type: "radio",
-            name: "visitingOrganisation",
-            label: "Will you be visiting a company or organisation in the UK?",
-            options: [YES, NO],
-          },
-          {
-            type: "text",
-            name: "organisationVisit.name",
-            label: "Organisation name",
-            visibleWhen: (values) => values.visitingOrganisation === YES,
-          },
-          {
-            type: "radio",
-            name: "organisationVisit.invitedByEmployee",
-            label: "Invited by someone who works there?",
-            options: [YES, NO],
-            visibleWhen: (values) => values.visitingOrganisation === YES,
-          },
-          {
-            type: "text",
-            name: "organisationVisit.inviterName",
-            label: "Name of inviter",
-            visibleWhen: (values) => values.organisationVisit?.invitedByEmployee === YES,
-          },
-          {
-            type: "text",
-            name: "organisationVisit.workType",
-            label: "What does the organisation do?",
-            visibleWhen: (values) => values.visitingOrganisation === YES,
-          },
-          {
-            type: "phone",
-            name: "organisationVisit.phone",
-            label: "Organisation telephone",
-            visibleWhen: (values) => values.visitingOrganisation === YES,
-          },
-          {
-            ...addressField("organisationVisit.address", "Organisation address"),
-            visibleWhen: (values) => values.visitingOrganisation === YES,
-          },
-          nameField("spouse.name", "Current partner/spouse name"),
-          dateField("spouse.dateOfBirth", "Spouse date of birth"),
-          countryField("spouse.nationality", "Spouse country of nationality"),
-          {
-            type: "radio",
-            name: "spouse.livesWithYou",
-            label: "Does spouse currently live with you?",
-            options: [YES, NO],
-          },
-          {
-            ...addressField("spouse.address", "Spouse address"),
-            visibleWhen: (values) => values.spouse?.livesWithYou === NO,
-          },
-          {
-            type: "radio",
-            name: "spouse.travellingWithYou",
-            label: "Will spouse be travelling with you?",
-            options: [YES, NO],
-          },
-          {
-            type: "text",
-            name: "spouse.passportNumber",
-            label: "Spouse passport number",
-            visibleWhen: (values) => values.spouse?.travellingWithYou === YES,
-          },
-          {
-            type: "number",
-            name: "childrenTravellingCount",
-            label: "How many children are travelling with you?",
-          },
-          {
-            type: "radio",
-            name: "hasDependants",
-            label: "Does anyone rely on you financially?",
-            options: [YES, NO],
-            required: true,
-          },
-          {
-            type: "array",
-            name: "dependants",
-            label: "Dependants",
-            visibleWhen: (values) => values.hasDependants === YES,
-            required: (values) => values.hasDependants === YES,
-            itemFields: [
-              {
-                type: "select",
-                name: "relationship",
-                label: "Relationship to you",
-                options: ["Child", "Spouse", "Parent", "Sibling", "Other"],
-                required: true,
-              },
-              textField("name", "Name", true),
-              dateField("dateOfBirth", "Date of birth", true),
-              {
-                type: "radio",
-                name: "livesWithYou",
-                label: "Lives with you?",
-                options: [YES, NO],
-                required: true,
-              },
-              {
-                ...addressField("address", "Address"),
-                visibleWhen: (row) => row.livesWithYou === NO,
-                required: (row) => row.livesWithYou === NO,
-              },
-              {
-                type: "radio",
-                name: "travellingWithYou",
-                label: "Travelling with you to UK?",
-                options: [YES, NO],
-                required: true,
-              },
-              countryField("nationality", "Country of nationality", true),
-              textField("passportNumber", "Passport number", true),
-            ],
-          },
-          {
-            type: "select",
-            name: "adultCount",
-            label: "How many adults on your visa?",
-            options: ["0", "1", "2"],
-            required: true,
-          },
-          {
-            type: "array",
-            name: "adultTravellers",
-            label: "Adults travelling with you",
-            visibleWhen: (values) => values.adultCount !== "0",
-            itemFields: [
-              {
-                type: "radio",
-                name: "who",
-                label: "Who will travel with you?",
-                options: ["Mother", "Father", "Other"],
-                required: true,
-              },
-              textField("howYouKnow", "Relationship", true),
-              textField("relationshipDetails", "Relationship details", true),
-              textField("name", "Name", true),
-              phoneField("phone", "Contact telephone"),
-              { type: "email", name: "email", label: "Email" },
-              textField("passportNumber", "Passport number"),
-              {
-                type: "radio",
-                name: "livesWithYou",
-                label: "Lives with you?",
-                options: [YES, NO],
-              },
-              addressField("address", "Address"),
-            ],
-          },
-          {
-            type: "radio",
-            name: "organisedGroup",
-            label: "Travelling as part of an organised group?",
-            options: [YES, NO],
-            required: true,
-          },
-          {
-            type: "text",
-            name: "organisedGroupName",
-            label: "Group/company name",
-            visibleWhen: (values) => values.organisedGroup === YES,
-          },
-          {
-            type: "radio",
-            name: "travellingWithNonDependant",
-            label: "Travelling with someone who is not partner/spouse/dependant?",
-            options: [YES, NO],
-          },
-          {
-            type: "text",
-            name: "coTraveller.name",
-            label: "Who",
-            visibleWhen: (values) => values.travellingWithNonDependant === YES,
-          },
-          {
-            ...countryField("coTraveller.nationality", "Nationality"),
-            visibleWhen: (values) => values.travellingWithNonDependant === YES,
-          },
-          {
-            type: "text",
-            name: "coTraveller.relationship",
-            label: "Relationship",
-            visibleWhen: (values) => values.travellingWithNonDependant === YES,
-          },
-          {
-            type: "radio",
-            name: "hasUkAccommodation",
-            label: "Do you have a UK accommodation address?",
-            options: [YES, NO],
-            required: true,
-          },
-          {
-            type: "array",
-            name: "accommodations",
-            label: "Accommodation",
-            visibleWhen: (values) => values.hasUkAccommodation === YES,
-            itemFields: [
-              textField("placeName", "Where are you staying?", true),
-              addressField("address", "Address", true),
-              dateField("arrivalDate", "Arrival date", true),
-              dateField("departureDate", "Departure date", true),
-            ],
-          },
+      buildSectionCard("UK_CIF_1", "Visit_details", {
+        include: [
+          "Date_you_plan_to_arrive_in_the_UK",
+          "Date_you_plan_to_leave_the_UK",
+          "UK_officials_may_have_to_talk_to_you_about_your_application_Which_language_would_you_prefer_to_use",
+          "Which_language_would_you_prefer_to_use",
         ],
-      },
+        title: "Visit details",
+      }),
+      buildSectionCard("UK_CIF_1", "Visit_purpose"),
+      buildSectionCard("UK_CIF_2", "Visit_purpose", {
+        exclude: ["What_is_the_main_reason_for_your_visit_to_the_UK1"],
+      }),
+      buildSectionCard("UK_CIF_2", "Return_trip_information"),
+      buildSectionCard("UK_CIF_2", "Your_work_on_a_ship_or_aircraft"),
+      buildSectionCard("UK_CIF_2", "Reason_for_your_academic_visit"),
+      buildSectionCard("UK_CIF_2", "Section"),
+      buildSectionCard("UK_CIF_2", "Visits_to_organisations_in_the_UK"),
+      buildSectionCard("UK_CIF_2", "Family_Information"),
+      buildSectionCard("UK_CIF_2", "People_financially_dependent_on_you"),
+      buildSectionCard("UK_CIF_2", "Dependent_details"),
+      buildSectionCard("UK_CIF_2", "Section2", {
+        title: "Parents and family in the UK",
+      }),
+      buildSectionCard("UK_CIF_2", "Relatives_In_the_UK"),
+      buildSectionCard("UK_CIF_2", "Adults_travelling_with_you"),
+      buildSectionCard("UK_CIF_2", "Accommodation_in_UK"),
+      buildSectionCard("UK_CIF_2", "Section1"),
     ],
-  },
-  {
+  }),
+  buildGroupedSection({
     index: 6,
     key: "travelHistory",
     label: "Travel History",
     route: "/step-6",
-    title: "Step 6 — Travel History & Immigration Background",
+    title: "Travel History & Immigration Background",
     sections: [
-      {
-        title: "Travel History & Immigration Background",
-        fields: [
-          {
-            type: "radio",
-            name: "visitedUkPastTenYears",
-            label: "Have you been to the UK in the past 10 years?",
-            options: [YES, NO],
-            required: true,
-          },
-          {
-            type: "number",
-            name: "ukVisitCount",
-            label: "How many times?",
-            visibleWhen: (values) => values.visitedUkPastTenYears === YES,
-            required: (values) => values.visitedUkPastTenYears === YES,
-          },
-          {
-            type: "array",
-            name: "ukRecentVisits",
-            label: "UK visits",
-            visibleWhen: (values) => values.visitedUkPastTenYears === YES,
-            itemFields: [
-              {
-                type: "select",
-                name: "reason",
-                label: "Reason for visit",
-                options: ["Tourism", "Work", "Study", "Transit", "Other"],
-                required: true,
-              },
-              {
-                type: "textarea",
-                name: "details",
-                label: "Details",
-                required: true,
-              },
-              dateField("arrivedOn", "Arrival date", true),
-              {
-                type: "number",
-                name: "durationDays",
-                label: "Duration in days",
-                required: true,
-              },
-            ],
-          },
-          {
-            type: "radio",
-            name: "majorCountryVisitCount",
-            label: "How many times visited AU/CA/NZ/USA/Switzerland/EEA in past 10 years?",
-            options: ["Zero", "Once", "2 to 5 times", "6 or more times"],
-            required: true,
-          },
-          {
-            type: "array",
-            name: "majorCountryVisits",
-            label: "Major-country visits",
-            visibleWhen: (values) => values.majorCountryVisitCount !== "Zero",
-            itemFields: [
-              {
-                type: "radio",
-                name: "country",
-                label: "Country",
-                options: ["Australia", "Canada", "New Zealand", "USA", "European Economic Area and Switzerland"],
-                required: true,
-              },
-              {
-                type: "radio",
-                name: "reason",
-                label: "Reason",
-                options: ["Tourism", "Work", "Study", "Transit", "Other"],
-                required: true,
-              },
-              dateField("startDate", "Start date", true),
-              dateField("endDate", "End date", true),
-            ],
-          },
-          {
-            type: "radio",
-            name: "visitedOtherCountries",
-            label: "Have you visited any other countries in past 10 years?",
-            options: [YES, NO],
-            required: true,
-          },
-          {
-            type: "array",
-            name: "worldTravelHistory",
-            label: "World travel history",
-            visibleWhen: (values) => values.visitedOtherCountries === YES,
-            itemFields: [
-              countryField("country", "Country", true),
-              {
-                type: "select",
-                name: "reason",
-                label: "Reason",
-                options: ["Tourism", "Work", "Study", "Transit", "Other"],
-                required: true,
-              },
-              {
-                type: "textarea",
-                name: "reasonDetails",
-                label: "Reason details",
-                visibleWhen: (row) => row.reason === "Other",
-              },
-              dateField("entryDate", "Entry date", true),
-              dateField("exitDate", "Exit date", true),
-            ],
-          },
-          {
-            type: "radio",
-            name: "hasImmigrationHistory",
-            label:
-              "Have you ever been refused a visa, refused entry, refused permission to stay, refused asylum, deported, removed, required to leave, or excluded/banned?",
-            options: [YES, NO],
-            required: true,
-          },
-          {
-            type: "array",
-            name: "immigrationHistory",
-            label: "Immigration problems",
-            visibleWhen: (values) => values.hasImmigrationHistory === YES,
-            itemFields: [
-              {
-                type: "select",
-                name: "event",
-                label: "What happened",
-                options: [
-                  "Application for visa refused",
-                  "Refused entry at border",
-                  "Refused permission to stay or remain",
-                  "Deported",
-                  "Removed",
-                  "Required to leave",
-                  "Excluded or banned from entry",
-                ],
-                required: true,
-              },
-              countryField("country", "Country", true),
-              dateField("date", "Date", true),
-              {
-                type: "textarea",
-                name: "details",
-                label: "More details",
-                required: true,
-              },
-            ],
-          },
-          {
-            type: "radio",
-            name: "hasUkLawBreaches",
-            label:
-              "Have you ever entered UK illegally, overstayed, breached conditions of leave, given false information, or breached UK immigration law in any other way?",
-            options: [YES, NO],
-            required: true,
-          },
-          {
-            type: "array",
-            name: "ukLawBreaches",
-            label: "UK law breaches",
-            visibleWhen: (values) => values.hasUkLawBreaches === YES,
-            itemFields: [
-              {
-                type: "select",
-                name: "event",
-                label: "What happened",
-                options: [
-                  "Entered the UK illegally",
-                  "Remained beyond visa validity",
-                  "Breached conditions of leave",
-                  "Gave false information when applying",
-                ],
-              },
-              dateField("date", "Date", true),
-              {
-                type: "textarea",
-                name: "details",
-                label: "More details",
-                required: true,
-              },
-            ],
-          },
+      buildSectionCard("UK_CIF_3", "Previous_travel_history"),
+      buildSectionCard("UK_CIF_3", "Your_most_recent_time_in_the_UK"),
+      buildSectionCard("UK_CIF_3", "Section2", {
+        include: [
+          "How_many_times_have_you_visited_Australia_Canada_New_Zealand_USA_Switzerland_or_the_European_Econo",
+          "Which_country_did_you_visit_most_recently",
+          "What_was_the_reason_for_your_visit",
+          "Date_of_your_most_recent_visit",
+          "End_date_of_your_most_recent_visit",
+          "Which_second_country_did_you_visit_recently",
+          "Date_of_your_second_recent_visit",
+          "End_date_of_your_second_recent_visit",
+          "Have_you_been_to_any_other_countries_in_the_past_10_years",
         ],
-      },
+        title: "International travel",
+      }),
+      buildSectionCard("UK_CIF_3", "World_travel_history"),
+      buildSectionCard("UK_CIF_3", "Section3"),
+      buildSectionCard("UK_CIF_3", "Details_of_an_immigration_problem"),
+      buildSectionCard("UK_CIF_3", "Section4"),
+      buildSectionCard("UK_CIF_3", "History_Breach_of_UK_immigration_law"),
     ],
-  },
-  {
+  }),
+  buildGroupedSection({
     index: 7,
     key: "character",
     label: "Background",
     route: "/step-7",
-    title: "Step 7 — Character, Legal & Security Background",
+    title: "Character, Legal & Security Background",
     sections: [
-      {
-        title: "Character, Legal & Security Background",
-        fields: [
-          {
-            type: "radio",
-            name: "hadUkMedicalTreatment",
-            label: "Have you received medical treatment in the UK?",
-            options: [YES, NO],
-          },
-          {
-            type: "array",
-            name: "ukMedicalTreatmentHistory",
-            label: "UK medical treatment",
-            visibleWhen: (values) => values.hadUkMedicalTreatment === YES,
-            itemFields: [
-              {
-                type: "radio",
-                name: "treatmentType",
-                label: "Treatment type",
-                options: ["A&E", "Non-emergency"],
-                required: true,
-              },
-              textField("hospitalName", "Hospital name", true),
-              addressField("hospitalAddress", "Hospital address", true),
-              dateField("startDate", "Start date", true),
-              {
-                type: "radio",
-                name: "stillReceiving",
-                label: "Still receiving treatment?",
-                options: [YES, NO],
-                required: true,
-              },
-              {
-                ...dateField("endDate", "End date"),
-                visibleWhen: (row) => row.stillReceiving === NO,
-                required: (row) => row.stillReceiving === NO,
-              },
-            ],
-          },
-          {
-            type: "radio",
-            name: "medicalTreatmentPaymentRequired",
-            label: "Were you told to pay for this treatment?",
-            options: [YES, NO],
-            visibleWhen: (values) => values.hadUkMedicalTreatment === YES,
-          },
-          {
-            type: "radio",
-            name: "medicalTreatmentPaidInFull",
-            label: "Have you paid the full amount?",
-            options: [YES, NO],
-            visibleWhen: (values) => values.medicalTreatmentPaymentRequired === YES,
-          },
-          {
-            type: "radio",
-            name: "hasNiNumber",
-            label: "Do you have a UK National Insurance number?",
-            options: [YES, NO],
-          },
-          {
-            type: "text",
-            name: "niNumber",
-            label: "NI number",
-            visibleWhen: (values) => values.hasNiNumber === YES,
-          },
-          {
-            type: "radio",
-            name: "hasUkDrivingLicence",
-            label: "Do you have a UK driving licence?",
-            options: [YES, NO],
-          },
-          {
-            type: "text",
-            name: "drivingLicenceNumber",
-            label: "Licence number",
-            visibleWhen: (values) => values.hasUkDrivingLicence === YES,
-          },
-          {
-            type: "radio",
-            name: "receivedPublicFunds",
-            label: "Have you received public funds in the UK?",
-            options: [YES, NO],
-          },
-          {
-            type: "array",
-            name: "publicFunds",
-            label: "Public funds",
-            visibleWhen: (values) => values.receivedPublicFunds === YES,
-            itemFields: [
-              textField("fundName", "Fund name", true),
-              {
-                type: "radio",
-                name: "frequency",
-                label: "Frequency",
-                options: ["Weekly", "Monthly"],
-                required: true,
-              },
-              textField("amount", "Amount", true),
-              dateField("startDate", "Start date", true),
-              {
-                type: "radio",
-                name: "stillReceiving",
-                label: "Still receiving?",
-                options: [YES, NO],
-                required: true,
-              },
-              {
-                ...dateField("endDate", "End date"),
-                visibleWhen: (row) => row.stillReceiving === NO,
-                required: (row) => row.stillReceiving === NO,
-              },
-            ],
-          },
-          {
-            type: "radio",
-            name: "hasConvictions",
-            label: "Have you ever had convictions, offences, cautions, penalties, or court judgments?",
-            options: [YES, NO],
-            required: true,
-          },
-          {
-            type: "array",
-            name: "convictions",
-            label: "Convictions and penalties",
-            visibleWhen: (values) => values.hasConvictions === YES,
-            itemFields: [
-              {
-                type: "select",
-                name: "type",
-                label: "Type",
-                options: [
-                  "A criminal conviction",
-                  "A penalty for a driving offence",
-                  "An arrest or charge awaiting trial",
-                  "A caution/warning/reprimand",
-                  "Civil court judgment",
-                  "A Civil penalty under UK immigration law",
-                ],
-                required: true,
-              },
-              textField("crimeCommitted", "Crime / offence / reason"),
-              {
-                type: "textarea",
-                name: "details",
-                label: "Details",
-              },
-              dateField("date", "Relevant date"),
-              countryField("country", "Country"),
-            ],
-          },
-          {
-            type: "radio",
-            name: "warCrimesInvolvement",
-            label: "War crimes or genocide involvement?",
-            options: [YES, NO],
-          },
-          {
-            type: "textarea",
-            name: "warCrimesDetails",
-            label: "War crimes details",
-            visibleWhen: (values) => values.warCrimesInvolvement === YES,
-          },
-          {
-            type: "radio",
-            name: "terroristActivities",
-            label: "Involved in, supported, or encouraged terrorist activities?",
-            options: [YES, NO],
-          },
-          {
-            type: "textarea",
-            name: "terroristActivitiesDetails",
-            label: "Terrorist activity details",
-            visibleWhen: (values) => values.terroristActivities === YES,
-          },
-          {
-            type: "radio",
-            name: "terroristOrganisationSupport",
-            label: "Member of or supported a terrorist organisation?",
-            options: [YES, NO],
-          },
-          {
-            type: "textarea",
-            name: "terroristOrganisationDetails",
-            label: "Organisation details",
-            visibleWhen: (values) => values.terroristOrganisationSupport === YES,
-          },
-          {
-            type: "radio",
-            name: "terroristViews",
-            label: "Expressed views justifying or glorifying terrorist violence?",
-            options: [YES, NO],
-          },
-          {
-            type: "textarea",
-            name: "terroristViewsDetails",
-            label: "Details",
-            visibleWhen: (values) => values.terroristViews === YES,
-          },
-          {
-            type: "radio",
-            name: "extremistOrganisationSupport",
-            label: "Member of or supported an extremist organisation?",
-            options: [YES, NO],
-          },
-          {
-            type: "textarea",
-            name: "extremistOrganisationDetails",
-            label: "Details",
-            visibleWhen: (values) => values.extremistOrganisationSupport === YES,
-          },
-          {
-            type: "radio",
-            name: "extremistViews",
-            label: "Expressed extremist views?",
-            options: [YES, NO],
-          },
-          {
-            type: "textarea",
-            name: "extremistViewsDetails",
-            label: "Details",
-            visibleWhen: (values) => values.extremistViews === YES,
-          },
-          {
-            type: "radio",
-            name: "dangerousGovernmentActivity",
-            label: "Activity on behalf of non-UK government dangerous to UK security?",
-            options: [YES, NO],
-          },
-          {
-            type: "textarea",
-            name: "dangerousGovernmentActivityDetails",
-            label: "Details",
-            visibleWhen: (values) => values.dangerousGovernmentActivity === YES,
-          },
-          {
-            type: "radio",
-            name: "badCharacterActivity",
-            label: "Engaged in activities indicating bad character?",
-            options: [YES, NO],
-          },
-          {
-            type: "textarea",
-            name: "badCharacterActivityDetails",
-            label: "Details",
-            visibleWhen: (values) => values.badCharacterActivity === YES,
-          },
-          {
-            type: "radio",
-            name: "otherCharacterInfo",
-            label: "Any other character/behaviour information to declare?",
-            options: [YES, NO],
-          },
-          {
-            type: "textarea",
-            name: "otherCharacterInfoDetails",
-            label: "Details",
-            visibleWhen: (values) => values.otherCharacterInfo === YES,
-          },
-          {
-            type: "radio",
-            name: "workedSensitiveRoles",
-            label: "Ever worked for Armed Forces, Government, Intelligence, Security, Media, or Judiciary?",
-            options: [YES, NO],
-          },
-          {
-            type: "radio",
-            name: "armedForcesCareer",
-            label: "Armed Forces (career)?",
-            options: [YES, NO],
-            visibleWhen: (values) => values.workedSensitiveRoles === YES,
-          },
-          {
-            type: "textarea",
-            name: "armedForcesCareerDetails",
-            label: "Armed Forces (career) details",
-            visibleWhen: (values) => values.armedForcesCareer === YES,
-          },
-          {
-            type: "radio",
-            name: "armedForcesCompulsory",
-            label: "Armed Forces (compulsory service)?",
-            options: [YES, NO],
-            visibleWhen: (values) => values.workedSensitiveRoles === YES,
-          },
-          {
-            type: "textarea",
-            name: "armedForcesCompulsoryDetails",
-            label: "Compulsory service details",
-            visibleWhen: (values) => values.armedForcesCompulsory === YES,
-          },
-          {
-            type: "radio",
-            name: "intelligenceServices",
-            label: "Intelligence services?",
-            options: [YES, NO],
-            visibleWhen: (values) => values.workedSensitiveRoles === YES,
-          },
-          {
-            type: "textarea",
-            name: "intelligenceServicesDetails",
-            label: "Intelligence services details",
-            visibleWhen: (values) => values.intelligenceServices === YES,
-          },
-          {
-            type: "radio",
-            name: "securityOrganisations",
-            label: "Security organisations (including police)?",
-            options: [YES, NO],
-            visibleWhen: (values) => values.workedSensitiveRoles === YES,
-          },
-          {
-            type: "textarea",
-            name: "securityOrganisationsDetails",
-            label: "Security organisation details",
-            visibleWhen: (values) => values.securityOrganisations === YES,
-          },
-          {
-            type: "radio",
-            name: "mediaOrganisations",
-            label: "Media organisations?",
-            options: [YES, NO],
-            visibleWhen: (values) => values.workedSensitiveRoles === YES,
-          },
-          {
-            type: "textarea",
-            name: "mediaOrganisationsDetails",
-            label: "Media organisation details",
-            visibleWhen: (values) => values.mediaOrganisations === YES,
-          },
-          {
-            type: "radio",
-            name: "judiciaryRoles",
-            label: "Judiciary (judge or magistrate)?",
-            options: [YES, NO],
-            visibleWhen: (values) => values.workedSensitiveRoles === YES,
-          },
-          {
-            type: "textarea",
-            name: "judiciaryRolesDetails",
-            label: "Judiciary details",
-            visibleWhen: (values) => values.judiciaryRoles === YES,
-          },
-          {
-            type: "textarea",
-            name: "additionalImportantInformation",
-            label: "Additional / other important information",
-          },
-        ],
-      },
+      buildSectionCard("UK_CIF_3", "Section"),
+      buildSectionCard("UK_CIF_3", "Medical_treatment_in_UK_Main_applicant"),
+      buildSectionCard("UK_CIF_3", "Section1"),
+      buildSectionCard("UK_CIF_3", "Public_funds_Main_applicant"),
+      buildSectionCard("UK_CIF_3", "Other_history"),
+      buildSectionCard("UK_CIF_3", "Convictions_and_other_penalties"),
+      buildSectionCard("UK_CIF_3", "Section5"),
     ],
-  },
+  }),
 ];
 
-export const STEP_LABELS = WIZARD_STEPS.map((step) => ({
-  key: step.key,
-  index: step.index,
-  label: step.label,
-  route: step.route,
-  title: step.title,
+export const STEP_LABELS = WIZARD_STEPS.map(({ index, key, label }) => ({
+  index,
+  key,
+  label,
 }));

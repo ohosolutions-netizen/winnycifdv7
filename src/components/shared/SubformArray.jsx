@@ -4,6 +4,7 @@ import { isVisible } from "../../lib/utils";
 
 function ArrayRow({ fieldConfig, index, item, allErrors }) {
   const { control } = useFormContext();
+  const rootValues = useWatch({ control });
   const rowValues = useWatch({
     control,
     name: `${fieldConfig.name}.${index}`,
@@ -18,6 +19,7 @@ function ArrayRow({ fieldConfig, index, item, allErrors }) {
             fieldConfig={{ ...childField, name: `${fieldConfig.name}.${index}.${childField.name}` }}
             errors={allErrors}
             parentValues={rowValues}
+            rootValues={rootValues}
           />
         ))}
       </div>
@@ -32,7 +34,7 @@ export default function SubformArray({ fieldConfig, error, values }) {
     name: fieldConfig.name,
   });
 
-  if (!isVisible(fieldConfig, values)) return null;
+  if (!isVisible(fieldConfig, values, values)) return null;
 
   return (
     <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-5">
@@ -49,6 +51,7 @@ export default function SubformArray({ fieldConfig, error, values }) {
           Add row
         </button>
       </div>
+      {fieldConfig.description ? <p className="text-xs text-slate-500">{fieldConfig.description}</p> : null}
       {error ? <p className="text-sm text-rose-600">{error.message}</p> : null}
       <div className="space-y-4">
         {fields.map((item, index) => (

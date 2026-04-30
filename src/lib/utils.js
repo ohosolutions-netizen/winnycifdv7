@@ -24,8 +24,8 @@ export function setValue(object, path, value) {
   return clone;
 }
 
-export function isVisible(field, values) {
-  return field.visibleWhen ? field.visibleWhen(values) : true;
+export function isVisible(field, values, rootValues = values) {
+  return field.visibleWhen ? field.visibleWhen(values, rootValues) : true;
 }
 
 export function isEmptyValue(value) {

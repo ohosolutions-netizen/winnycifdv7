@@ -13,24 +13,24 @@ function validateComposite(field, value, ctx) {
   const requiredKeys = field.requiredKeys ?? [];
   requiredKeys.forEach((key) => {
     if (isEmptyValue(value?.[key])) {
-      addIssue(ctx, `${field.name}.${key}`, `${field.label} is required`);
+      addIssue(ctx, `${field.name}.${key}`, `${field.displayName ?? field.label} is required`);
     }
   });
 }
 
 function validateField(field, rootValues, ctx, prefix = "", scopeValues = rootValues) {
-  if (!isVisible(field, scopeValues) || field.disabled) return;
+  if (!isVisible(field, scopeValues, rootValues) || field.disabled) return;
 
   const path = prefix ? `${prefix}.${field.name}` : field.name;
   const value = getValue(rootValues, path);
   const isRequired =
-    typeof field.required === "function" ? field.required(scopeValues) : field.required;
+    typeof field.required === "function" ? field.required(scopeValues, rootValues) : field.required;
 
   if (field.type === "array") {
     const rows = Array.isArray(value) ? value : [];
 
     if (isRequired && rows.length === 0) {
-      addIssue(ctx, path, `${field.label} requires at least one entry`);
+      addIssue(ctx, path, `${field.displayName ?? field.label} requires at least one entry`);
     }
 
     rows.forEach((row, index) => {
@@ -41,12 +41,7 @@ function validateField(field, rootValues, ctx, prefix = "", scopeValues = rootVa
     return;
   }
 
-  if (
-    field.type === "address" ||
-    field.type === "name" ||
-    field.type === "currencyAmount" ||
-    field.type === "duration"
-  ) {
+  if (field.type === "address" || field.type === "name") {
     if (isRequired) {
       validateComposite(field, value, ctx);
     }
@@ -54,7 +49,7 @@ function validateField(field, rootValues, ctx, prefix = "", scopeValues = rootVa
   }
 
   if (isRequired && isEmptyValue(value)) {
-    addIssue(ctx, path, `${field.label} is required`);
+    addIssue(ctx, path, `${field.displayName ?? field.label} is required`);
     return;
   }
 

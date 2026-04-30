@@ -12,26 +12,31 @@ const INITIAL_FORM_DATA = {
   character: {},
 };
 
+function mapRoleToCifBucket(role) {
+  if (role === "Primary applicant") return "Main Applicant";
+  return role;
+}
+
 function splitApplicantName(fullName = "") {
   const parts = fullName.trim().split(/\s+/).filter(Boolean);
 
   if (parts.length === 0) {
     return {
-      firstName: "",
-      lastName: "",
+      first_name: "",
+      last_name: "",
     };
   }
 
   if (parts.length === 1) {
     return {
-      firstName: parts[0],
-      lastName: "",
+      first_name: parts[0],
+      last_name: "",
     };
   }
 
   return {
-    firstName: parts.slice(0, -1).join(" "),
-    lastName: parts.at(-1),
+    first_name: parts.slice(0, -1).join(" "),
+    last_name: parts.at(-1),
   };
 }
 
@@ -47,7 +52,11 @@ function createApplicant(index = 1, payload = {}) {
     formData: {
       ...structuredClone(INITIAL_FORM_DATA),
       identity: {
-        passportName: parsedName,
+        UK_CIF_1: {
+          Your_name_as_printed_in_your_passport: parsedName,
+          This_CIF_belongs_to: mapRoleToCifBucket(role),
+          Cilent_Name: name,
+        },
       },
     },
   };
@@ -94,7 +103,12 @@ export function CIFFormProvider({ children }) {
                         ...applicant.formData,
                         identity: {
                           ...applicant.formData.identity,
-                          passportName: parsedName,
+                          UK_CIF_1: {
+                            ...(applicant.formData.identity?.UK_CIF_1 ?? {}),
+                            Your_name_as_printed_in_your_passport: parsedName,
+                            This_CIF_belongs_to: mapRoleToCifBucket(patch.role ?? applicant.role),
+                            Cilent_Name: nextName,
+                          },
                         },
                       }
                     : applicant.formData,
